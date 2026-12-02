@@ -1,14 +1,17 @@
-import express, { Request, Response, NextFunction } from 'express';
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
 import crypto from 'crypto';
-import { createServer as createViteServer, ViteDevServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 import dotenv from 'dotenv';
 
 dotenv.config();
 
 const baseDir = process.cwd();
 const dataDir = path.resolve(baseDir, 'data');
+const fallbackDataDir = path.resolve(os.tmpdir(), 'william-co-data');
 const adminsFilePath = path.resolve(dataDir, 'admins.json');
 const firebaseConfigPath = path.resolve(baseDir, 'firebase-applet-config.json');
 
@@ -120,22 +123,37 @@ function verifySessionToken(token: string): SessionPayload | null {
 
 // --- Confined Server Store Helpers ---
 
-function ensureDataDir() {
-  if (!fs.existsSync(dataDir)) {
-    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+function resolveWritableDataDir(): string {
+  for (const dir of [dataDir, fallbackDataDir]) {
+    try {
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      }
+      fs.accessSync(dir, fs.constants.W_OK);
+      return dir;
+    } catch {
+      // Try next directory
+    }
   }
+  return fallbackDataDir;
+}
+
+function getAdminsReadPath(): string | null {
+  if (fs.existsSync(adminsFilePath) && adminsFilePath.startsWith(dataDir + path.sep)) {
+    return adminsFilePath;
+  }
+  const tmpFile = path.resolve(fallbackDataDir, 'admins.json');
+  if (fs.existsSync(tmpFile) && tmpFile.startsWith(fallbackDataDir + path.sep)) {
+    return tmpFile;
+  }
+  return null;
 }
 
 function loadAdminsFromStore(): StoredAdmin[] {
-  ensureDataDir();
-  if (!adminsFilePath.startsWith(dataDir + path.sep)) {
-    throw new Error('Invalid store path');
-  }
-  if (!fs.existsSync(adminsFilePath)) {
-    return [];
-  }
   try {
-    const raw = fs.readFileSync(adminsFilePath, 'utf8');
+    const filePath = getAdminsReadPath();
+    if (!filePath) return [];
+    const raw = fs.readFileSync(filePath, 'utf8');
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -144,11 +162,12 @@ function loadAdminsFromStore(): StoredAdmin[] {
 }
 
 function saveAdminsToStore(admins: StoredAdmin[]) {
-  ensureDataDir();
-  if (!adminsFilePath.startsWith(dataDir + path.sep)) {
+  const targetDir = resolveWritableDataDir();
+  const targetPath = path.resolve(targetDir, 'admins.json');
+  if (!targetPath.startsWith(targetDir + path.sep)) {
     throw new Error('Invalid store path');
   }
-  fs.writeFileSync(adminsFilePath, JSON.stringify(admins, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.writeFileSync(targetPath, JSON.stringify(admins, null, 2), { encoding: 'utf8', mode: 0o600 });
 }
 
 function stripSensitiveFields(admin: StoredAdmin) {
@@ -350,8 +369,9 @@ function scannerShieldMiddleware(req: Request, res: Response, next: NextFunction
 
 async function createServer() {
   const app = express();
-  const port = process.env.PORT || 3000;
-  const isProd = process.env.NODE_ENV === 'production';
+  const port = Number(process.env.PORT) || 3000;
+  const runningUnderTsx = process.execArgv.join(' ').includes('tsx') || process.argv.join(' ').includes('tsx');
+  const isProd = process.env.NODE_ENV === 'production' || (!runningUnderTsx && fs.existsSync(path.resolve(baseDir, 'dist/index.html')));
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -846,9 +866,17 @@ async function createServer() {
     return res.status(404).json({ error: 'API endpoint not found.' });
   });
 
+  // Always serialize /api errors as JSON rather than Express HTML error pages
+  app.use('/api', (err: any, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('API route error:', sanitizeLog(err?.message));
+    if (res.headersSent) return;
+    return res.status(err?.status || 500).json({ error: 'Authentication or API server error.' });
+  });
+
   // 3. Vite dev middleware or production static assets (after API & scanner shield)
   let vite: ViteDevServer | undefined;
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'custom',
@@ -882,8 +910,8 @@ async function createServer() {
     }
   });
 
-  app.listen(port, () => {
-    console.log(`Server running at http://localhost:${port}`);
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`Server running at http://0.0.0.0:${port}`);
   });
 }
 

@@ -26,6 +26,19 @@ export const AdminLoginPage = () => {
   const { token, setSession } = useAdminAuth();
   const navigate = useNavigate();
 
+  const safeParseJson = async (res: Response): Promise<Record<string, any> | null> => {
+    const contentType = res.headers.get('content-type') || '';
+    const text = await res.text();
+    if (!contentType.includes('application/json') && text.trim().startsWith('<')) {
+      return null;
+    }
+    try {
+      return text ? JSON.parse(text) : {};
+    } catch {
+      return null;
+    }
+  };
+
   useEffect(() => {
     if (token) {
       navigate('/admin/dashboard', { replace: true });
@@ -35,8 +48,8 @@ export const AdminLoginPage = () => {
     const checkBootstrap = async () => {
       try {
         const res = await fetch('/api/admin/bootstrap-status');
-        if (res.ok) {
-          const data = await res.json();
+        const data = await safeParseJson(res);
+        if (res.ok && data) {
           setNeedsSetup(Boolean(data.needsSetup));
         }
       } catch (err) {
@@ -62,7 +75,13 @@ export const AdminLoginPage = () => {
         body: JSON.stringify({ idToken })
       });
 
-      const data = await res.json();
+      const data = await safeParseJson(res);
+      if (!data) {
+        await signOut(auth);
+        setError(`Authentication server returned an unexpected response (HTTP ${res.status}). Ensure the server is running and redeployed.`);
+        return;
+      }
+
       if (!res.ok) {
         await signOut(auth);
         setError(data.error || 'Unauthorized access. This area is restricted to authorized firm administrators.');
@@ -94,7 +113,12 @@ export const AdminLoginPage = () => {
         })
       });
 
-      const data = await res.json();
+      const data = await safeParseJson(res);
+      if (!data) {
+        setError(`Authentication API returned non-JSON response (HTTP ${res.status}). Please re-publish/restart the server or use Google Sign-In.`);
+        return;
+      }
+
       if (!res.ok) {
         setError(data.error || 'Invalid username or password.');
         return;
@@ -104,7 +128,7 @@ export const AdminLoginPage = () => {
       navigate('/admin/dashboard');
     } catch (err) {
       console.error('Login error:', err);
-      setError('Unable to reach authentication server. Please try again.');
+      setError('Unable to reach authentication server. Please check your connection or use Google Sign-In.');
     } finally {
       setLoading(false);
     }
@@ -136,7 +160,12 @@ export const AdminLoginPage = () => {
         })
       });
 
-      const data = await res.json();
+      const data = await safeParseJson(res);
+      if (!data) {
+        setError(`Setup endpoint returned an unexpected response (HTTP ${res.status}). Please ensure the backend server is running.`);
+        return;
+      }
+
       if (!res.ok) {
         setError(data.error || 'Failed to complete initial administrator setup.');
         if (res.status === 403) {
