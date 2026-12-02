@@ -1,14 +1,14 @@
 import React, { useState } from 'react';
 import { auth, db } from '../lib/firebase';
 import { signInWithPopup, GoogleAuthProvider, signOut, signInAnonymously } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, getDocs, collection, query, where, setDoc } from 'firebase/firestore';
 import { useNavigate } from 'react-router-dom';
-import { Shield, Lock, ArrowRight, User, Key } from 'lucide-react';
+import { Shield, Lock, ArrowRight, User, Key, AlertCircle } from 'lucide-react';
 
 export const AdminLoginPage = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [loginMode, setLoginMode] = useState<'google' | 'username'>('google');
+  const [loginMode, setLoginMode] = useState<'google' | 'username'>('username');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   
@@ -22,15 +22,60 @@ export const AdminLoginPage = () => {
       const result = await signInWithPopup(auth, provider);
       const user = result.user;
 
-      const adminDoc = await getDoc(doc(db, 'admins', user.uid));
       const isDev = user.email === 'ngugimaina4@gmail.com';
+      let isAuthorized = isDev;
+      let adminData: any = null;
 
-      if (adminDoc.exists() || isDev) {
+      try {
+        const adminDoc = await getDoc(doc(db, 'admins', user.uid));
+        if (adminDoc.exists()) {
+          isAuthorized = true;
+          adminData = adminDoc.data();
+        } else if (user.email) {
+          const q = query(collection(db, 'admins'), where('email', '==', user.email.toLowerCase()));
+          const snap = await getDocs(q);
+          if (!snap.empty) {
+            isAuthorized = true;
+            adminData = snap.docs[0].data();
+            try {
+              await setDoc(doc(db, 'admins', user.uid), { ...adminData, uid: user.uid }, { merge: true });
+            } catch (e) {
+              console.warn("Uid sync note:", e);
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("Firestore admin lookup note:", err);
+      }
+
+      // Fallback check against local admin registry
+      if (!isAuthorized && user.email) {
+        const cached = localStorage.getItem('firm_admins_registry');
+        if (cached) {
+          try {
+            const list = JSON.parse(cached);
+            const found = list.find((a: any) => a.email?.toLowerCase() === user.email?.toLowerCase());
+            if (found && found.status !== 'suspended') {
+              isAuthorized = true;
+              adminData = found;
+            }
+          } catch (e) {}
+        }
+      }
+
+      if (isAuthorized) {
         sessionStorage.removeItem('isTempAdmin');
+        sessionStorage.setItem('currentAdmin', JSON.stringify({
+          name: adminData?.name || user.displayName || 'Authorized Admin',
+          email: user.email,
+          role: adminData?.role || 'superadmin',
+          username: adminData?.username || user.email?.split('@')[0],
+          permissions: adminData?.permissions || ['appointments', 'messages', 'practice', 'blogs', 'team', 'admins']
+        }));
         navigate('/admin/dashboard');
       } else {
         await signOut(auth);
-        setError("Unauthorized access. This area is restricted to authorized firm administrators.");
+        setError("Unauthorized access. This Google account is not registered as an authorized firm administrator.");
       }
     } catch (err) {
       console.error("Login error:", err);
@@ -45,27 +90,89 @@ export const AdminLoginPage = () => {
     setLoading(true);
     setError(null);
 
-    if (username === 'maina' && password === 'maina') {
-      try {
-        // Use anonymous auth to get a Firebase session for the rules to work
-        await signInAnonymously(auth);
-        // Set a flag to identify this specific temporary session
-        sessionStorage.setItem('isTempAdmin', 'true');
-        navigate('/admin/dashboard');
-      } catch (err: any) {
-        console.error("Anonymous login error:", err);
-        if (err.code === 'auth/admin-restricted-operation' || err.message?.includes('admin-restricted-operation')) {
-          setError("Action required: Please enable 'Anonymous' authentication in your Firebase Console (Authentication > Sign-in method).");
-        } else {
-          setError("Temporary login error. Please check your internet connection and try again.");
-        }
-      } finally {
-        setLoading(false);
-      }
+    const cleanUser = username.trim().toLowerCase();
+    const cleanPass = password.trim();
+
+    // 1. Check temporary bootstrap credentials ('maina' / 'maina')
+    const bootstrapDisabled = localStorage.getItem('disable_bootstrap_maina') === 'true';
+    const isMaina = !bootstrapDisabled && cleanUser === 'maina' && cleanPass === 'maina';
+
+    // 2. Check registered admin accounts
+    let matchedAdmin: any = null;
+
+    if (isMaina) {
+      matchedAdmin = {
+        name: 'Maina (System Admin)',
+        email: 'ngugimaina4@gmail.com',
+        username: 'maina',
+        role: 'superadmin',
+        designation: 'Managing Partner / System Administrator',
+        permissions: ['appointments', 'messages', 'practice', 'blogs', 'team', 'admins'],
+        status: 'active'
+      };
     } else {
-      setError("Invalid username or password.");
-      setLoading(false);
+      // Check local cache first
+      const localAdmins = localStorage.getItem('firm_admins_registry');
+      if (localAdmins) {
+        try {
+          const list = JSON.parse(localAdmins);
+          const found = list.find((a: any) => 
+            (a.username?.toLowerCase() === cleanUser || a.email?.toLowerCase() === cleanUser) &&
+            a.password === cleanPass
+          );
+          if (found) {
+            matchedAdmin = found;
+          }
+        } catch (e) {}
+      }
+
+      // Check Firestore if not found in local cache
+      if (!matchedAdmin) {
+        try {
+          const q = query(collection(db, 'admins'), where('username', '==', cleanUser));
+          const snap = await getDocs(q);
+          if (!snap.empty) {
+            const data = snap.docs[0].data();
+            if (data.password === cleanPass) {
+              matchedAdmin = data;
+            }
+          }
+        } catch (e) {
+          console.warn("Firestore query note:", e);
+        }
+      }
     }
+
+    if (!matchedAdmin) {
+      setError("Invalid username or password. Please verify your administrator credentials.");
+      setLoading(false);
+      return;
+    }
+
+    if (matchedAdmin.status === 'suspended') {
+      setError("This administrator account has been suspended. Please contact the Managing Partner.");
+      setLoading(false);
+      return;
+    }
+
+    try {
+      await signInAnonymously(auth);
+    } catch (err: any) {
+      console.warn("Anonymous sign-in skipped:", err);
+    }
+
+    sessionStorage.setItem('isTempAdmin', 'true');
+    sessionStorage.setItem('currentAdmin', JSON.stringify({
+      name: matchedAdmin.name,
+      email: matchedAdmin.email,
+      role: matchedAdmin.role || 'partner',
+      username: matchedAdmin.username || cleanUser,
+      designation: matchedAdmin.designation,
+      permissions: matchedAdmin.permissions || ['appointments', 'messages', 'practice', 'blogs', 'team']
+    }));
+
+    navigate('/admin/dashboard');
+    setLoading(false);
   };
 
   return (

@@ -74,13 +74,22 @@
     },
     "Admin": {
       "title": "Admin",
-      "description": "User with portal access",
+      "description": "User with portal access and administrative privileges",
       "type": "object",
       "properties": {
-        "email": { "type": "string" },
-        "role": { "type": "string", "enum": ["superadmin", "editor"] }
+        "name": { "type": "string", "description": "Full legal name" },
+        "email": { "type": "string", "description": "Official email address" },
+        "username": { "type": "string", "description": "Username for panel login" },
+        "password": { "type": "string", "description": "Admin login credential" },
+        "role": { "type": "string", "enum": ["superadmin", "partner", "associate", "editor"], "description": "Administrative authority tier" },
+        "designation": { "type": "string", "description": "Firm title e.g. Managing Partner, Senior Associate" },
+        "permissions": { "type": "array", "items": { "type": "string" }, "description": "Granted portal permissions" },
+        "status": { "type": "string", "enum": ["active", "suspended"], "description": "Account status" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "description": "Email or name of administrator who created this account" },
+        "lastLogin": { "type": "string", "format": "date-time" }
       },
-      "required": ["email", "role"]
+      "required": ["email", "role", "name", "status"]
     }
   },
   "firestore": {

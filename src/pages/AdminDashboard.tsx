@@ -11,10 +11,11 @@ import {
   Settings, LogOut, ChevronRight, Check, X, Clock,
   Plus, Edit2, Trash2, Save, Image as ImageIcon,
   Briefcase, BookOpen, User as UserIcon, Mail, Phone,
-  Menu, ExternalLink, Globe
+  Menu, ExternalLink, Globe, ShieldCheck, UserPlus
 } from 'lucide-react';
 import { getTeamSlug, DEFAULT_TEAM_MEMBERS } from '../lib/teamUtils';
 import { REAL_PRACTICE_SCENARIOS } from '../lib/caseScenariosData';
+import { AdminAccountsSection } from '../components/admin/AdminAccountsSection';
 
 // --- Types ---
 interface PracticeArea {
@@ -50,7 +51,7 @@ interface BlogPost {
 }
 
 export const AdminDashboard = () => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'appointments' | 'messages' | 'practice' | 'team' | 'blogs'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'appointments' | 'messages' | 'practice' | 'team' | 'blogs' | 'admins'>('overview');
   const [appointments, setAppointments] = useState<any[]>([]);
   const [messages, setMessages] = useState<any[]>([]);
   const [practiceAreas, setPracticeAreas] = useState<PracticeArea[]>([]);
@@ -105,6 +106,7 @@ export const AdminDashboard = () => {
 
   const handleSignOut = async () => {
     sessionStorage.removeItem('isTempAdmin');
+    sessionStorage.removeItem('currentAdmin');
     await signOut(auth);
     navigate('/');
   };
@@ -191,6 +193,7 @@ export const AdminDashboard = () => {
     { id: 'practice', icon: Briefcase, label: 'Practice Areas' },
     { id: 'blogs', icon: BookOpen, label: 'Blog / Insights' },
     { id: 'team', icon: Users, label: 'Team Members' },
+    { id: 'admins', icon: ShieldCheck, label: 'Admin Accounts' },
   ];
 
   const SidebarContent = () => (
@@ -280,7 +283,18 @@ export const AdminDashboard = () => {
           <div className="text-left md:text-right">
             <p className="text-[10px] uppercase tracking-widest text-gray-400 font-bold mb-1">Authenticated As</p>
             <p className="text-sm font-medium text-brand-navy">
-              {sessionStorage.getItem('isTempAdmin') === 'true' ? 'Maina (Admin)' : auth.currentUser?.email || 'Admin'}
+              {(() => {
+                const saved = sessionStorage.getItem('currentAdmin');
+                if (saved) {
+                  try {
+                    const parsed = JSON.parse(saved);
+                    return `${parsed.name} (${parsed.role?.toUpperCase() || 'ADMIN'})`;
+                  } catch (e) {}
+                }
+                return sessionStorage.getItem('isTempAdmin') === 'true' 
+                  ? 'Maina (System Admin)' 
+                  : auth.currentUser?.email || 'Firm Administrator';
+              })()}
             </p>
           </div>
         </header>
@@ -346,20 +360,27 @@ export const AdminDashboard = () => {
                   Quick Actions
                   <Settings size={18} className="text-gray-300" />
                 </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <button 
                     onClick={() => { setActiveTab('team'); setIsEditing('new'); setEditData({ name: '', role: '', bio: '', credentials: '', imageUrl: '', order: team.length + 1, slug: '' }); }}
                     className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-gray-100 rounded-sm hover:border-brand-gold hover:bg-brand-gold/5 transition-all group"
                   >
-                    <Users className="text-brand-gold mb-3 group-hover:scale-110 transition-transform" size={32} />
-                    <span className="text-xs font-bold uppercase tracking-widest text-brand-navy">Add Team Member</span>
+                    <Users className="text-brand-gold mb-3 group-hover:scale-110 transition-transform" size={28} />
+                    <span className="text-[11px] font-bold uppercase tracking-widest text-brand-navy text-center">Add Team Member</span>
                   </button>
                   <button 
                     onClick={() => { setActiveTab('blogs'); setIsEditing('new'); setEditData({ title: '', slug: '', category: '', author: 'William Ngugi', imageUrl: '', content: '' }); }}
                     className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-gray-100 rounded-sm hover:border-brand-gold hover:bg-brand-gold/5 transition-all group"
                   >
-                    <BookOpen className="text-brand-gold mb-3 group-hover:scale-110 transition-transform" size={32} />
-                    <span className="text-xs font-bold uppercase tracking-widest text-brand-navy">Write Insight</span>
+                    <BookOpen className="text-brand-gold mb-3 group-hover:scale-110 transition-transform" size={28} />
+                    <span className="text-[11px] font-bold uppercase tracking-widest text-brand-navy text-center">Write Insight</span>
+                  </button>
+                  <button 
+                    onClick={() => { setActiveTab('admins'); setIsEditing(null); }}
+                    className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-gray-100 rounded-sm hover:border-brand-gold hover:bg-brand-gold/5 transition-all group"
+                  >
+                    <ShieldCheck className="text-brand-gold mb-3 group-hover:scale-110 transition-transform" size={28} />
+                    <span className="text-[11px] font-bold uppercase tracking-widest text-brand-navy text-center">Create Admin Account</span>
                   </button>
                 </div>
               </div>
@@ -771,6 +792,11 @@ export const AdminDashboard = () => {
               </div>
             )}
           </div>
+        )}
+
+        {/* --- Admin Accounts Manager --- */}
+        {activeTab === 'admins' && (
+          <AdminAccountsSection />
         )}
       </main>
     </div>
