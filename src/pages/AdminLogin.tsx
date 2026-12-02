@@ -66,7 +66,9 @@ export const AdminLoginPage = () => {
     setError(null);
     try {
       const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
       const result = await signInWithPopup(auth, provider);
+      const googleEmail = result.user.email || 'unknown email';
       const idToken = await result.user.getIdToken();
 
       const res = await fetch('/api/admin/login/google', {
@@ -84,7 +86,10 @@ export const AdminLoginPage = () => {
 
       if (!res.ok) {
         await signOut(auth);
-        setError(data.error || 'Unauthorized access. This area is restricted to authorized firm administrators.');
+        const serverMsg = typeof data.error === 'string' && data.error.trim()
+          ? data.error
+          : 'Unauthorized access. This area is restricted to authorized firm administrators.';
+        setError(`${serverMsg} (${googleEmail}, HTTP ${res.status})`);
         return;
       }
 

@@ -455,7 +455,7 @@ async function createServer() {
     const envPasscodeConfigured = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0);
     const storedAdmins = loadAdminsFromStore();
     const needsSetup = storedAdmins.length === 0;
-    return res.json({ needsSetup, envPasscodeConfigured });
+    return res.json({ needsSetup, envPasscodeConfigured, adminCount: storedAdmins.length });
   });
 
   // One-time First-Run Admin Setup / Claim route (locks permanently once an admin is claimed)
@@ -591,6 +591,7 @@ async function createServer() {
       });
 
       if (!verifyRes.ok) {
+        console.error('Identity Toolkit lookup failed with HTTP', verifyRes.status);
         return res.status(401).json({ error: 'Failed to verify Google authentication token.' });
       }
 
