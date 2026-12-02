@@ -14,6 +14,7 @@ import { BlogPostPage } from './pages/BlogPost';
 import { TeamMemberDetailPage } from './pages/TeamMemberDetail';
 import { AdminLoginPage } from './pages/AdminLogin';
 import { AdminDashboard } from './pages/AdminDashboard';
+import { AdminAuthProvider } from './lib/adminAuth';
 
 // --- Shared Layout Components ---
 
@@ -175,28 +176,30 @@ const Footer = () => {
 
 export default function App() {
   return (
-    <Router>
-      <div className="min-h-screen flex flex-col font-sans">
-        <Navbar />
-        <main className="flex-1">
-          <Routes>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/about" element={<AboutPage />} />
-            <Route path="/team" element={<TeamPage />} />
-            <Route path="/team/:slug" element={<TeamMemberDetailPage />} />
-            <Route path="/practice-areas" element={<PracticeAreasPage />} />
-            <Route path="/practice-areas/:slug" element={<PracticeAreaDetailPage />} />
-            <Route path="/book" element={<BookAppointmentPage />} />
-            <Route path="/contact" element={<ContactPage />} />
-            <Route path="/blog" element={<BlogListPage />} />
-            <Route path="/blog/:slug" element={<BlogPostPage />} />
-            <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
-            <Route path="/admin/login" element={<AdminLoginPage />} />
-            <Route path="/admin/dashboard" element={<AdminDashboard />} />
-          </Routes>
-        </main>
-        <Footer />
-      </div>
-    </Router>
+    <AdminAuthProvider>
+      <Router>
+        <div className="min-h-screen flex flex-col font-sans">
+          <Navbar />
+          <main className="flex-1">
+            <Routes>
+              <Route path="/" element={<HomePage />} />
+              <Route path="/about" element={<AboutPage />} />
+              <Route path="/team" element={<TeamPage />} />
+              <Route path="/team/:slug" element={<TeamMemberDetailPage />} />
+              <Route path="/practice-areas" element={<PracticeAreasPage />} />
+              <Route path="/practice-areas/:slug" element={<PracticeAreaDetailPage />} />
+              <Route path="/book" element={<BookAppointmentPage />} />
+              <Route path="/contact" element={<ContactPage />} />
+              <Route path="/blog" element={<BlogListPage />} />
+              <Route path="/blog/:slug" element={<BlogPostPage />} />
+              <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
+              <Route path="/admin/login" element={<AdminLoginPage />} />
+              <Route path="/admin/dashboard" element={<AdminDashboard />} />
+            </Routes>
+          </main>
+          <Footer />
+        </div>
+      </Router>
+    </AdminAuthProvider>
   );
 }

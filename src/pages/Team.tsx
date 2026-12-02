@@ -5,6 +5,7 @@ import { motion } from 'motion/react';
 import { Link } from 'react-router-dom';
 import { Mail, Linkedin, ArrowRight } from 'lucide-react';
 import { getTeamSlug, DEFAULT_TEAM_MEMBERS, TeamMember } from '../lib/teamUtils';
+import { sanitizeImageUrl } from '../lib/security';
 
 export const TeamPage = () => {
   const [team, setTeam] = useState<TeamMember[]>([]);
@@ -73,7 +74,7 @@ export const TeamPage = () => {
                   >
                     <Link to={`/team/${memberSlug}`} className="relative aspect-[3/4] overflow-hidden rounded-sm mb-8 bg-gray-100 shadow-xl block">
                       <img 
-                        src={member.imageUrl} 
+                        src={sanitizeImageUrl(member.imageUrl)} 
                         alt={member.name} 
                         className="w-full h-full object-cover grayscale group-hover:grayscale-0 group-hover:scale-105 transition-all duration-700"
                       />

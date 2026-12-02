@@ -1,31 +1,27 @@
-import React, { useState, useEffect } from 'react';
-import { db, auth } from '../../lib/firebase';
-import { 
-  collection, query, getDocs, doc, setDoc, 
-  updateDoc, deleteDoc, serverTimestamp, orderBy 
-} from 'firebase/firestore';
-import { 
-  Shield, ShieldCheck, ShieldAlert, UserPlus, Key, Lock, 
-  Eye, EyeOff, Copy, Check, AlertCircle, Trash2, Edit2, 
-  Search, Filter, Sparkles, UserCheck, RefreshCw, X, 
-  CheckCircle2, AlertTriangle, Info, UserX
+import React, { useState, useEffect, useCallback } from 'react';
+import { auth, db } from '../../lib/firebase';
+import { doc, setDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import {
+  ShieldCheck, UserPlus, Eye, EyeOff, Copy, Check, Trash2, Edit2,
+  Search, Filter, Sparkles, UserCheck, RefreshCw, X,
+  CheckCircle2, AlertTriangle, Info, UserX, Upload, Loader2
 } from 'lucide-react';
+import { useAdminAuth } from '../../lib/adminAuth';
+import { sanitizeImageUrl } from '../../lib/security';
 
 export interface AdminAccount {
   id: string;
   name: string;
   email: string;
   username: string;
-  password?: string;
   role: 'superadmin' | 'partner' | 'associate' | 'editor';
   designation: string;
   permissions: string[];
   status: 'active' | 'suspended';
-  createdAt?: any;
-  updatedAt?: any;
+  avatarUrl?: string;
+  createdAt?: string;
+  updatedAt?: string;
   createdBy?: string;
-  lastLogin?: any;
-  isDefaultBootstrap?: boolean;
 }
 
 const AVAILABLE_PERMISSIONS = [
@@ -64,21 +60,8 @@ const ROLE_PRESETS: Record<string, { label: string; permissions: string[]; badge
   }
 };
 
-const DEFAULT_BOOTSTRAP_ADMIN: AdminAccount = {
-  id: 'bootstrap-maina',
-  name: 'Default Admin (Maina)',
-  email: 'ngugimaina4@gmail.com',
-  username: 'maina',
-  password: 'maina',
-  role: 'superadmin',
-  designation: 'Managing Partner / System Administrator',
-  permissions: ['appointments', 'messages', 'practice', 'blogs', 'team', 'admins'],
-  status: 'active',
-  isDefaultBootstrap: true,
-  createdAt: new Date('2025-01-01').toISOString()
-};
-
 export const AdminAccountsSection: React.FC = () => {
+  const { token, admin: currentAdmin } = useAdminAuth();
   const [admins, setAdmins] = useState<AdminAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -97,66 +80,47 @@ export const AdminAccountsSection: React.FC = () => {
   const [formDesignation, setFormDesignation] = useState('');
   const [formPermissions, setFormPermissions] = useState<string[]>(ROLE_PRESETS.partner.permissions);
   const [formStatus, setFormStatus] = useState<'active' | 'suspended'>('active');
+  const [formAvatarUrl, setFormAvatarUrl] = useState('');
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // Load admins
-  const loadAdmins = async () => {
+  const loadAdmins = useCallback(async () => {
+    if (!token) return;
     setLoading(true);
     try {
-      const q = query(collection(db, 'admins'), orderBy('createdAt', 'desc'));
-      const snap = await getDocs(q);
-      const firestoreAdmins = snap.docs.map(d => ({ id: d.id, ...d.data() } as AdminAccount));
-      
-      // Also check local registry cache
-      const localAdminsRaw = localStorage.getItem('firm_admins_registry');
-      let combined: AdminAccount[] = firestoreAdmins;
-      
-      if (localAdminsRaw) {
-        try {
-          const localList: AdminAccount[] = JSON.parse(localAdminsRaw);
-          const existingIds = new Set(firestoreAdmins.map(a => a.id));
-          const existingUsernames = new Set(firestoreAdmins.map(a => a.username?.toLowerCase()));
-          
-          localList.forEach(la => {
-            if (!existingIds.has(la.id) && !existingUsernames.has(la.username?.toLowerCase())) {
-              combined.push(la);
-            }
-          });
-        } catch (e) {
-          console.warn("Failed to parse local admins registry:", e);
-        }
+      const res = await fetch('/api/admin/accounts', {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({ type: 'error', message: data.error || 'Failed to load administrator accounts.' });
+        return;
       }
-
-      // Check if bootstrap account is present or if user disabled it
-      const bootstrapDisabled = localStorage.getItem('disable_bootstrap_maina') === 'true';
-      const hasMaina = combined.some(a => a.username?.toLowerCase() === 'maina');
-      
-      if (!hasMaina && !bootstrapDisabled) {
-        combined.push(DEFAULT_BOOTSTRAP_ADMIN);
-      }
-
-      setAdmins(combined);
-      // Keep local registry updated for fast client-side authentication fallback
-      localStorage.setItem('firm_admins_registry', JSON.stringify(combined));
+      setAdmins(Array.isArray(data.admins) ? data.admins : []);
     } catch (err) {
-      console.error("Error loading admin accounts from Firestore:", err);
-      // Fallback to local cache if Firestore is not accessible
-      const localAdminsRaw = localStorage.getItem('firm_admins_registry');
-      if (localAdminsRaw) {
-        setAdmins(JSON.parse(localAdminsRaw));
-      } else {
-        const bootstrapDisabled = localStorage.getItem('disable_bootstrap_maina') === 'true';
-        setAdmins(bootstrapDisabled ? [] : [DEFAULT_BOOTSTRAP_ADMIN]);
-      }
+      console.error('Error loading admin accounts:', err);
+      setFeedback({ type: 'error', message: 'Network error while fetching administrator accounts.' });
     } finally {
       setLoading(false);
     }
-  };
+  }, [token]);
 
   useEffect(() => {
     loadAdmins();
-  }, []);
+  }, [loadAdmins]);
+
+  const generateRandomPassword = () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%';
+    const randomBytes = new Uint32Array(12);
+    window.crypto.getRandomValues(randomBytes);
+    let res = '';
+    for (let i = 0; i < 12; i++) {
+      res += chars.charAt(randomBytes[i] % chars.length);
+    }
+    return res;
+  };
 
   const openCreateModal = () => {
     setEditingAdmin(null);
@@ -165,9 +129,11 @@ export const AdminAccountsSection: React.FC = () => {
     setFormUsername('');
     setFormPassword(generateRandomPassword());
     setFormRole('partner');
-    setFormDesignation('Partner / Advocate');
+    setFormDesignation('Partner / Senior Advocate');
     setFormPermissions(ROLE_PRESETS.partner.permissions);
     setFormStatus('active');
+    setFormAvatarUrl('');
+    setAvatarError(null);
     setShowPassword(true);
     setIsModalOpen(true);
   };
@@ -177,22 +143,74 @@ export const AdminAccountsSection: React.FC = () => {
     setFormName(admin.name);
     setFormEmail(admin.email);
     setFormUsername(admin.username || '');
-    setFormPassword(admin.password || '');
+    setFormPassword('');
     setFormRole(admin.role);
     setFormDesignation(admin.designation || '');
     setFormPermissions(admin.permissions || ROLE_PRESETS[admin.role]?.permissions || []);
     setFormStatus(admin.status);
+    setFormAvatarUrl(admin.avatarUrl || '');
+    setAvatarError(null);
     setShowPassword(false);
     setIsModalOpen(true);
   };
 
-  const generateRandomPassword = () => {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%';
-    let res = '';
-    for (let i = 0; i < 10; i++) {
-      res += chars.charAt(Math.floor(Math.random() * chars.length));
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setAvatarError(null);
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      setAvatarError('Only JPEG, PNG, or WebP images are supported.');
+      return;
     }
-    return res;
+
+    if (file.size > 5 * 1024 * 1024) {
+      setAvatarError('Image size must not exceed 5 MB.');
+      return;
+    }
+
+    if (!token) {
+      setAvatarError('Session expired. Please sign in again.');
+      return;
+    }
+
+    setUploadingAvatar(true);
+    try {
+      const dataBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => reject(new Error('Failed to read selected file.'));
+        reader.readAsDataURL(file);
+      });
+
+      const res = await fetch('/api/admin/upload-image', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          dataBase64,
+          filename: file.name,
+          profileName: formUsername || formName || 'admin_profile'
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setAvatarError(data.error || 'Failed to upload profile image.');
+        return;
+      }
+
+      setFormAvatarUrl(data.url);
+    } catch (err) {
+      console.error('Admin avatar upload failed:', err);
+      setAvatarError('Network error while uploading image.');
+    } finally {
+      setUploadingAvatar(false);
+    }
   };
 
   const handleRoleChange = (newRole: 'superadmin' | 'partner' | 'associate' | 'editor') => {
@@ -204,185 +222,194 @@ export const AdminAccountsSection: React.FC = () => {
   };
 
   const togglePermission = (permId: string) => {
-    setFormPermissions(prev => 
+    setFormPermissions(prev =>
       prev.includes(permId) ? prev.filter(p => p !== permId) : [...prev, permId]
     );
+  };
+
+  // Sync non-sensitive role/status record (NEVER password) to Firestore when signed in via Firebase Google Auth
+  const syncRoleMetadataToFirestore = async (savedAdmin: AdminAccount) => {
+    if (!auth.currentUser || auth.currentUser.isAnonymous) return;
+    try {
+      await setDoc(
+        doc(db, 'admins', savedAdmin.email.toLowerCase()),
+        {
+          name: savedAdmin.name,
+          email: savedAdmin.email.toLowerCase(),
+          username: savedAdmin.username,
+          role: savedAdmin.role,
+          designation: savedAdmin.designation,
+          permissions: savedAdmin.permissions,
+          status: savedAdmin.status,
+          updatedAt: serverTimestamp()
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('Firestore role metadata sync skipped:', err);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
 
-    // Validation
-    if (!formName.trim()) {
-      setFeedback({ type: 'error', message: 'Please enter the administrator’s full name.' });
-      return;
-    }
-    if (!formEmail.trim() || !formEmail.includes('@')) {
-      setFeedback({ type: 'error', message: 'Please provide a valid official email address.' });
-      return;
-    }
-    if (!formUsername.trim()) {
-      setFeedback({ type: 'error', message: 'Please enter a username for portal login.' });
-      return;
-    }
-    const cleanUsername = formUsername.trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
-
-    // Check duplicate username if new or changed
-    const isDuplicate = admins.some(a => 
-      a.id !== editingAdmin?.id && a.username?.toLowerCase() === cleanUsername
-    );
-    if (isDuplicate) {
-      setFeedback({ type: 'error', message: `Username "${cleanUsername}" is already assigned to another administrator.` });
+    if (!token) {
+      setFeedback({ type: 'error', message: 'Authentication session expired. Please log in again.' });
       return;
     }
 
-    if (!editingAdmin && (!formPassword || formPassword.length < 5)) {
-      setFeedback({ type: 'error', message: 'Password must be at least 5 characters long.' });
+    if (!formName.trim() || !formEmail.trim() || !formEmail.includes('@') || !formUsername.trim()) {
+      setFeedback({ type: 'error', message: 'Please enter a valid full name, email address, and username.' });
+      return;
+    }
+
+    if (!editingAdmin && (!formPassword || formPassword.length < 8)) {
+      setFeedback({ type: 'error', message: 'Password must be at least 8 characters long.' });
+      return;
+    }
+
+    if (editingAdmin && formPassword && formPassword.length < 8) {
+      setFeedback({ type: 'error', message: 'New password must be at least 8 characters long.' });
       return;
     }
 
     setSubmitting(true);
     try {
-      const currentAdminEmail = auth.currentUser?.email || 'ngugimaina4@gmail.com';
-      const docId = editingAdmin?.id || `admin_${cleanUsername}_${Date.now().toString().slice(-4)}`;
-
-      const adminData: Partial<AdminAccount> = {
+      const payload = {
         name: formName.trim(),
         email: formEmail.trim().toLowerCase(),
-        username: cleanUsername,
-        password: formPassword.trim(),
+        username: formUsername.trim().toLowerCase().replace(/[^a-z0-9_.-]/g, ''),
+        ...(formPassword ? { password: formPassword } : {}),
         role: formRole,
         designation: formDesignation.trim() || ROLE_PRESETS[formRole].label,
         permissions: formPermissions,
         status: formStatus,
-        updatedAt: serverTimestamp ? (serverTimestamp() as any) : new Date().toISOString(),
-        createdBy: editingAdmin ? editingAdmin.createdBy : currentAdminEmail
+        avatarUrl: formAvatarUrl.trim()
       };
 
-      if (!editingAdmin) {
-        adminData.createdAt = serverTimestamp ? (serverTimestamp() as any) : new Date().toISOString();
-        adminData.isDefaultBootstrap = false;
+      const url = editingAdmin
+        ? `/api/admin/accounts/${encodeURIComponent(editingAdmin.id)}`
+        : '/api/admin/accounts';
+      const method = editingAdmin ? 'PATCH' : 'POST';
+
+      const res = await fetch(url, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify(payload)
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({ type: 'error', message: data.error || 'Failed to save administrator account.' });
+        return;
       }
 
-      // 1. Try to save in Firestore
-      try {
-        await setDoc(doc(db, 'admins', docId), adminData, { merge: true });
-      } catch (firestoreErr) {
-        console.warn("Firestore setDoc warning (will persist in registry cache):", firestoreErr);
-      }
+      const savedAdmin: AdminAccount = data.admin;
+      await syncRoleMetadataToFirestore(savedAdmin);
 
-      // 2. Update local storage registry
-      const updatedList = admins.filter(a => a.id !== docId);
-      const newAdminRecord: AdminAccount = {
-        id: docId,
-        ...(adminData as any),
-        createdAt: editingAdmin ? editingAdmin.createdAt : new Date().toISOString()
-      };
-      updatedList.unshift(newAdminRecord);
-      setAdmins(updatedList);
-      localStorage.setItem('firm_admins_registry', JSON.stringify(updatedList));
-
+      await loadAdmins();
       setFeedback({
         type: 'success',
-        message: editingAdmin 
-          ? `Administrator ${formName} updated successfully.` 
-          : `Admin account for ${formName} created! Username: "${cleanUsername}" | Role: ${ROLE_PRESETS[formRole].label}.`
+        message: editingAdmin
+          ? `Administrator ${savedAdmin.name} updated successfully.`
+          : `Admin account for ${savedAdmin.name} created! Username: "${savedAdmin.username}" | Role: ${ROLE_PRESETS[savedAdmin.role].label}.`
       });
       setIsModalOpen(false);
     } catch (err: any) {
-      console.error("Error saving admin:", err);
-      setFeedback({ type: 'error', message: 'Failed to save admin account: ' + (err.message || 'Unknown error') });
+      console.error('Error saving admin:', err);
+      setFeedback({ type: 'error', message: 'Failed to save admin account.' });
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleDeleteAdmin = async (admin: AdminAccount) => {
-    // If it's the bootstrap account 'maina', offer to disable it
-    if (admin.isDefaultBootstrap || admin.username === 'maina') {
-      const nonBootstrapCount = admins.filter(a => !a.isDefaultBootstrap && a.username !== 'maina' && a.status === 'active').length;
-      if (nonBootstrapCount === 0) {
-        alert("Safety Protection: You cannot remove the default 'maina' account until you have created at least one other active administrator account.");
-        return;
-      }
-
-      if (!confirm("Are you sure you want to disable and remove the initial temporary 'maina' account? Only newly created admin accounts will be able to log in.")) {
-        return;
-      }
-
-      localStorage.setItem('disable_bootstrap_maina', 'true');
-      const filtered = admins.filter(a => a.id !== admin.id && a.username !== 'maina');
-      setAdmins(filtered);
-      localStorage.setItem('firm_admins_registry', JSON.stringify(filtered));
-      setFeedback({ type: 'success', message: "The initial temporary 'maina' account has been disabled." });
+    if (!token) return;
+    if (currentAdmin?.id === admin.id || currentAdmin?.email?.toLowerCase() === admin.email.toLowerCase()) {
+      setFeedback({ type: 'error', message: 'You cannot delete your own active administrator account.' });
       return;
     }
 
-    // Safety checks
-    if (auth.currentUser?.email && admin.email.toLowerCase() === auth.currentUser.email.toLowerCase()) {
-      alert("Safety Protection: You cannot delete your own active administrator account.");
-      return;
-    }
-
-    if (!confirm(`Are you sure you want to remove administrator ${admin.name} (${admin.username})? They will immediately lose access to the admin portal.`)) {
+    if (!confirm(`Are you sure you want to remove administrator ${admin.name} (${admin.username})? They will immediately lose portal access.`)) {
       return;
     }
 
     try {
-      try {
-        await deleteDoc(doc(db, 'admins', admin.id));
-      } catch (err) {
-        console.warn("Firestore deleteDoc note:", err);
+      const res = await fetch(`/api/admin/accounts/${encodeURIComponent(admin.id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({ type: 'error', message: data.error || 'Failed to remove administrator.' });
+        return;
       }
 
-      const updated = admins.filter(a => a.id !== admin.id);
-      setAdmins(updated);
-      localStorage.setItem('firm_admins_registry', JSON.stringify(updated));
+      if (auth.currentUser && !auth.currentUser.isAnonymous) {
+        try {
+          await deleteDoc(doc(db, 'admins', admin.email.toLowerCase()));
+        } catch {
+          // Ignore if Firestore doc wasn't present
+        }
+      }
+
+      setAdmins(prev => prev.filter(a => a.id !== admin.id));
       setFeedback({ type: 'success', message: `Administrator ${admin.name} was removed.` });
-    } catch (err: any) {
-      alert("Failed to delete admin: " + err.message);
+    } catch {
+      setFeedback({ type: 'error', message: 'Failed to delete admin account.' });
     }
   };
 
   const handleToggleStatus = async (admin: AdminAccount) => {
+    if (!token) return;
     const newStatus: 'active' | 'suspended' = admin.status === 'active' ? 'suspended' : 'active';
     try {
-      try {
-        await updateDoc(doc(db, 'admins', admin.id), { status: newStatus });
-      } catch (e) {
-        console.warn("Firestore status update note:", e);
+      const res = await fetch(`/api/admin/accounts/${encodeURIComponent(admin.id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ status: newStatus })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({ type: 'error', message: data.error || 'Failed to update status.' });
+        return;
       }
 
-      const updated = admins.map(a => a.id === admin.id ? { ...a, status: newStatus } : a);
-      setAdmins(updated);
-      localStorage.setItem('firm_admins_registry', JSON.stringify(updated));
-      setFeedback({ 
-        type: 'success', 
-        message: `${admin.name}'s status was changed to ${newStatus.toUpperCase()}.` 
+      const updatedAdmin: AdminAccount = data.admin;
+      await syncRoleMetadataToFirestore(updatedAdmin);
+      setAdmins(prev => prev.map(a => (a.id === admin.id ? updatedAdmin : a)));
+      setFeedback({
+        type: 'success',
+        message: `${admin.name}'s status was changed to ${newStatus.toUpperCase()}.`
       });
-    } catch (err: any) {
-      alert("Failed to change status: " + err.message);
+    } catch {
+      setFeedback({ type: 'error', message: 'Failed to change account status.' });
     }
   };
 
-  const copyCredentials = (admin: AdminAccount) => {
-    const text = `William & Co. Advocates - Admin Portal Credentials\n` +
-                 `Portal URL: ${window.location.origin}/admin/login\n` +
-                 `Full Name: ${admin.name}\n` +
-                 `Username: ${admin.username}\n` +
-                 `Password: ${admin.password || '(Managed via Google OAuth)'}\n` +
-                 `Registered Email: ${admin.email}\n` +
-                 `Role: ${ROLE_PRESETS[admin.role]?.label || admin.role}\n` +
-                 `Permissions: ${admin.permissions?.join(', ')}`;
+  const copyInviteSummary = (admin: AdminAccount) => {
+    const text =
+      `William & Co. Advocates - Admin Portal Access\n` +
+      `Portal URL: ${window.location.origin}/admin/login\n` +
+      `Full Name: ${admin.name}\n` +
+      `Username: ${admin.username}\n` +
+      `Registered Email: ${admin.email}\n` +
+      `Role: ${ROLE_PRESETS[admin.role]?.label || admin.role}\n` +
+      `Permissions: ${admin.permissions?.join(', ')}`;
     navigator.clipboard.writeText(text);
     setCopiedId(admin.id);
     setTimeout(() => setCopiedId(null), 3000);
   };
 
-  // Filtered list
   const filteredAdmins = admins.filter(admin => {
-    const matchesSearch = 
+    const matchesSearch =
       admin.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       admin.email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       admin.username?.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -394,19 +421,23 @@ export const AdminAccountsSection: React.FC = () => {
   const activeCount = admins.filter(a => a.status === 'active').length;
   const superAdminCount = admins.filter(a => a.role === 'superadmin').length;
   const partnerCount = admins.filter(a => a.role === 'partner').length;
-  const hasBootstrap = admins.some(a => a.username === 'maina' || a.isDefaultBootstrap);
 
   return (
     <div className="space-y-8">
-      {/* Feedback Banner */}
       {feedback && (
-        <div className={`p-4 rounded-sm flex items-start justify-between border ${
-          feedback.type === 'success' 
-            ? 'bg-green-50 text-green-800 border-green-200' 
-            : 'bg-red-50 text-red-800 border-red-200'
-        }`}>
+        <div
+          className={`p-4 rounded-sm flex items-start justify-between border ${
+            feedback.type === 'success'
+              ? 'bg-green-50 text-green-800 border-green-200'
+              : 'bg-red-50 text-red-800 border-red-200'
+          }`}
+        >
           <div className="flex items-center gap-3">
-            {feedback.type === 'success' ? <CheckCircle2 size={18} className="text-green-600 shrink-0" /> : <AlertTriangle size={18} className="text-red-600 shrink-0" />}
+            {feedback.type === 'success' ? (
+              <CheckCircle2 size={18} className="text-green-600 shrink-0" />
+            ) : (
+              <AlertTriangle size={18} className="text-red-600 shrink-0" />
+            )}
             <span className="text-xs font-medium">{feedback.message}</span>
           </div>
           <button onClick={() => setFeedback(null)} className="text-gray-400 hover:text-gray-700">
@@ -424,7 +455,7 @@ export const AdminAccountsSection: React.FC = () => {
           </div>
           <h2 className="text-2xl font-serif font-bold text-brand-navy">Administrator Accounts</h2>
           <p className="text-gray-500 text-xs mt-1 max-w-2xl leading-relaxed">
-            Provision firm administrators, manage partner credentials, and assign role-based permissions across all legal modules.
+            Provision firm administrators, manage partner credentials with salted server-side password hashing, and assign role-based permissions.
           </p>
         </div>
 
@@ -466,41 +497,6 @@ export const AdminAccountsSection: React.FC = () => {
           <p className="text-2xl md:text-3xl font-serif font-bold text-brand-navy">{partnerCount}</p>
         </div>
       </div>
-
-      {/* Temporary 'maina' Account Notice & Safe Removal */}
-      {hasBootstrap && (
-        <div className="bg-amber-50/80 border border-amber-200 p-5 rounded-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-800 flex items-center justify-center shrink-0 mt-0.5">
-              <Key size={16} />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-amber-900">Initial Setup Account (`maina`)</h4>
-                <span className="text-[9px] bg-amber-200 text-amber-800 px-2 py-0.5 rounded-full font-bold uppercase">Temporary</span>
-              </div>
-              <p className="text-[11px] text-amber-800 mt-1 max-w-2xl leading-relaxed">
-                The requested temporary login <code className="bg-amber-100 px-1 py-0.5 rounded font-mono font-bold">username: maina / password: maina</code> is active for bootstrapping. Once you have created your permanent partner accounts, you can safely remove it below.
-              </p>
-            </div>
-          </div>
-          {admins.filter(a => !a.isDefaultBootstrap && a.username !== 'maina' && a.status === 'active').length > 0 ? (
-            <button
-              onClick={() => {
-                const bAdmin = admins.find(a => a.username === 'maina' || a.isDefaultBootstrap);
-                if (bAdmin) handleDeleteAdmin(bAdmin);
-              }}
-              className="shrink-0 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold uppercase tracking-wider rounded-sm transition-colors shadow-sm"
-            >
-              Remove 'maina' Account
-            </button>
-          ) : (
-            <span className="text-[10px] text-amber-700 italic shrink-0">
-              Create 1+ active admin to remove
-            </span>
-          )}
-        </div>
-      )}
 
       {/* Filter and Search Bar */}
       <div className="bg-white p-4 shadow-sm border border-gray-100 flex flex-col sm:flex-row gap-4 justify-between items-center">
@@ -555,7 +551,7 @@ export const AdminAccountsSection: React.FC = () => {
             ) : filteredAdmins.length === 0 ? (
               <tr>
                 <td colSpan={6} className="p-12 text-center text-gray-400 italic">
-                  No administrator accounts match the selected criteria.
+                  No additional administrator accounts provisioned yet. Click "Create Admin Account" to add partners or staff.
                 </td>
               </tr>
             ) : (
@@ -563,25 +559,26 @@ export const AdminAccountsSection: React.FC = () => {
                 const roleConfig = ROLE_PRESETS[admin.role] || ROLE_PRESETS.partner;
                 return (
                   <tr key={admin.id} className="hover:bg-brand-light/60 transition-colors">
-                    {/* Administrator Profile */}
                     <td className="p-4">
                       <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-full bg-brand-navy text-brand-gold font-bold flex items-center justify-center uppercase tracking-wider text-xs shrink-0 border border-brand-gold/30">
-                          {admin.name ? admin.name.split(' ').map(n => n[0]).slice(0, 2).join('') : 'AD'}
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-brand-navy text-sm">{admin.name}</span>
-                            {admin.isDefaultBootstrap && (
-                              <span className="text-[8px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded uppercase">Setup</span>
-                            )}
+                        {admin.avatarUrl ? (
+                          <img
+                            src={sanitizeImageUrl(admin.avatarUrl)}
+                            alt={admin.name}
+                            className="w-10 h-10 rounded-full object-cover shrink-0 border border-brand-gold/40 bg-brand-light"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-full bg-brand-navy text-brand-gold font-bold flex items-center justify-center uppercase tracking-wider text-xs shrink-0 border border-brand-gold/30">
+                            {admin.name ? admin.name.split(' ').map(n => n[0]).slice(0, 2).join('') : 'AD'}
                           </div>
+                        )}
+                        <div>
+                          <span className="font-bold text-brand-navy text-sm block">{admin.name}</span>
                           <span className="text-[11px] text-gray-500 block">{admin.designation || roleConfig.label}</span>
                         </div>
                       </div>
                     </td>
 
-                    {/* Credentials */}
                     <td className="p-4">
                       <div className="space-y-1">
                         <div className="flex items-center gap-1.5 text-brand-navy font-mono text-[11px] font-bold">
@@ -593,14 +590,12 @@ export const AdminAccountsSection: React.FC = () => {
                       </div>
                     </td>
 
-                    {/* Role Badge */}
                     <td className="p-4">
                       <span className={`inline-block px-2.5 py-1 rounded-sm border text-[9px] font-bold uppercase tracking-wider ${roleConfig.badge}`}>
                         {roleConfig.label.split('(')[0].trim()}
                       </span>
                     </td>
 
-                    {/* Permissions Chips */}
                     <td className="p-4">
                       <div className="flex flex-wrap gap-1 max-w-[260px]">
                         {admin.permissions && admin.permissions.length === AVAILABLE_PERMISSIONS.length ? (
@@ -617,25 +612,25 @@ export const AdminAccountsSection: React.FC = () => {
                       </div>
                     </td>
 
-                    {/* Status */}
                     <td className="p-4">
-                      <span className={`inline-flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${
-                        admin.status === 'active' 
-                          ? 'bg-green-100 text-green-700' 
-                          : 'bg-gray-100 text-gray-600'
-                      }`}>
-                        <span className={`w-1.5 h-1.5 rounded-full ${admin.status === 'active' ? 'bg-green-500 animate-pulse' : 'bg-gray-400'}`}></span>
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${
+                          admin.status === 'active'
+                            ? 'bg-green-100 text-green-700'
+                            : 'bg-gray-100 text-gray-600'
+                        }`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${admin.status === 'active' ? 'bg-green-500' : 'bg-gray-400'}`}></span>
                         {admin.status}
                       </span>
                     </td>
 
-                    {/* Actions */}
                     <td className="p-4 text-right">
                       <div className="flex items-center justify-end gap-1">
                         <button
-                          onClick={() => copyCredentials(admin)}
+                          onClick={() => copyInviteSummary(admin)}
                           className="p-1.5 text-gray-400 hover:text-brand-navy hover:bg-white rounded transition-colors"
-                          title="Copy Login Credentials"
+                          title="Copy Portal Details"
                         >
                           {copiedId === admin.id ? <Check size={14} className="text-green-600" /> : <Copy size={14} />}
                         </button>
@@ -675,7 +670,7 @@ export const AdminAccountsSection: React.FC = () => {
         </table>
       </div>
 
-      {/* Instruction Guidance Box */}
+      {/* Guidance Box */}
       <div className="bg-brand-navy text-white p-6 rounded-sm shadow-md flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
         <div className="space-y-2">
           <div className="flex items-center gap-2 text-brand-gold text-xs font-bold uppercase tracking-widest">
@@ -683,11 +678,7 @@ export const AdminAccountsSection: React.FC = () => {
             Administrator Authentication Guide
           </div>
           <p className="text-xs text-white/80 leading-relaxed max-w-3xl">
-            Any created administrator can sign in to the portal via two methods:
-            <br />
-            <strong>1. Username & Password:</strong> Enter the assigned username and password on the admin login screen.
-            <br />
-            <strong>2. Google Authentication:</strong> Sign in with the registered Google/Workspace email address. The system validates their authorized status instantly.
+            Authorized administrators can sign in via Google Workspace (verified email) or with their portal username and salted server-hashed password. Passwords are never exposed in browser storage or cloud database records.
           </p>
         </div>
         <button
@@ -702,7 +693,6 @@ export const AdminAccountsSection: React.FC = () => {
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-brand-navy/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white max-w-2xl w-full rounded-sm shadow-2xl border border-brand-gold/30 my-8 overflow-hidden">
-            {/* Modal Header */}
             <div className="bg-brand-navy text-white p-6 flex justify-between items-center">
               <div>
                 <span className="text-[10px] uppercase tracking-widest text-brand-gold font-bold block mb-1">
@@ -720,9 +710,72 @@ export const AdminAccountsSection: React.FC = () => {
               </button>
             </div>
 
-            {/* Modal Body */}
             <form onSubmit={handleSubmit} className="p-6 md:p-8 space-y-6 max-h-[80vh] overflow-y-auto">
-              {/* Row 1: Full Name & Official Email */}
+              {/* Profile Image Upload (Super Admin Only) */}
+              <div className="p-4 bg-brand-light border border-gray-200 rounded-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  {formAvatarUrl ? (
+                    <img
+                      src={sanitizeImageUrl(formAvatarUrl)}
+                      alt={formName || 'Profile preview'}
+                      className="w-14 h-14 rounded-full object-cover border-2 border-brand-gold/40 shrink-0 bg-white"
+                    />
+                  ) : (
+                    <div className="w-14 h-14 rounded-full bg-brand-navy text-brand-gold font-bold flex items-center justify-center uppercase tracking-wider text-sm shrink-0 border border-brand-gold/30">
+                      {formName ? formName.split(' ').map(n => n[0]).slice(0, 2).join('') : 'AD'}
+                    </div>
+                  )}
+                  <div className="space-y-0.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 block">
+                      Profile Image (/images/)
+                    </span>
+                    <p className="text-xs font-mono text-brand-navy break-all">
+                      {formAvatarUrl || 'No custom profile image uploaded'}
+                    </p>
+                    {avatarError && (
+                      <p className="text-[11px] text-red-600 font-medium">{avatarError}</p>
+                    )}
+                    {currentAdmin?.role !== 'superadmin' && (
+                      <p className="text-[10px] text-gray-400">
+                        Only Super Admin accounts can upload profile images to /images/.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {currentAdmin?.role === 'superadmin' && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <label
+                      className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-sm text-[10px] font-bold uppercase tracking-wider cursor-pointer transition-colors ${
+                        uploadingAvatar
+                          ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
+                          : 'bg-brand-navy text-white hover:bg-brand-navy/90'
+                      }`}
+                    >
+                      {uploadingAvatar ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
+                      {uploadingAvatar ? 'Uploading...' : 'Upload Image'}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={handleAvatarUpload}
+                        disabled={uploadingAvatar}
+                        className="hidden"
+                      />
+                    </label>
+                    {formAvatarUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setFormAvatarUrl('')}
+                        className="p-2 text-gray-400 hover:text-red-600 hover:bg-white rounded-sm border border-gray-200 transition-colors"
+                        title="Remove Profile Image"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
@@ -756,11 +809,10 @@ export const AdminAccountsSection: React.FC = () => {
                     placeholder="e.g. w.ngugi@williamcolegal.com"
                     className="w-full p-3 bg-brand-light text-xs border border-gray-200 outline-none focus:ring-1 focus:ring-brand-gold rounded-sm text-brand-navy font-medium"
                   />
-                  <p className="text-[9px] text-gray-400">Can be used for Google Single Sign-On</p>
+                  <p className="text-[9px] text-gray-400">Used for Google Single Sign-On & notifications</p>
                 </div>
               </div>
 
-              {/* Row 2: Username & Password */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
@@ -777,17 +829,16 @@ export const AdminAccountsSection: React.FC = () => {
                       className="w-full pl-8 pr-3 py-3 bg-brand-light text-xs font-mono border border-gray-200 outline-none focus:ring-1 focus:ring-brand-gold rounded-sm text-brand-navy font-bold"
                     />
                   </div>
-                  <p className="text-[9px] text-gray-400">Unique identifier for password login</p>
                 </div>
 
                 <div className="space-y-1">
                   <div className="flex justify-between items-center">
                     <label className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
-                      Password *
+                      {editingAdmin ? 'Reset Password (Optional)' : 'Password (Min 8 chars) *'}
                     </label>
                     <button
                       type="button"
-                      onClick={() => setFormPassword(generateRandomPassword())}
+                      onClick={() => { setFormPassword(generateRandomPassword()); setShowPassword(true); }}
                       className="text-[9px] font-bold uppercase tracking-wider text-brand-gold hover:underline flex items-center gap-1"
                     >
                       <Sparkles size={10} /> Generate
@@ -797,9 +848,10 @@ export const AdminAccountsSection: React.FC = () => {
                     <input
                       type={showPassword ? 'text' : 'password'}
                       required={!editingAdmin}
+                      minLength={editingAdmin && !formPassword ? undefined : 8}
                       value={formPassword}
                       onChange={e => setFormPassword(e.target.value)}
-                      placeholder={editingAdmin ? '(Leave unchanged or set new)' : 'Enter secure password'}
+                      placeholder={editingAdmin ? 'Leave blank to keep existing password' : 'Enter 8+ character password'}
                       className="w-full pl-3 pr-10 py-3 bg-brand-light text-xs font-mono border border-gray-200 outline-none focus:ring-1 focus:ring-brand-gold rounded-sm text-brand-navy"
                     />
                     <button
@@ -813,7 +865,6 @@ export const AdminAccountsSection: React.FC = () => {
                 </div>
               </div>
 
-              {/* Row 3: Role & Designation */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
@@ -845,12 +896,10 @@ export const AdminAccountsSection: React.FC = () => {
                 </div>
               </div>
 
-              {/* Role Description Note */}
               <div className="p-3 bg-brand-light border-l-2 border-brand-gold text-[11px] text-gray-600 leading-relaxed">
                 <strong>{ROLE_PRESETS[formRole].label}:</strong> {ROLE_PRESETS[formRole].description}
               </div>
 
-              {/* Permissions Checklist */}
               <div className="space-y-2">
                 <label className="text-[10px] font-bold uppercase tracking-wider text-gray-500 block">
                   Module Permissions Checklist
@@ -859,8 +908,8 @@ export const AdminAccountsSection: React.FC = () => {
                   {AVAILABLE_PERMISSIONS.map(perm => {
                     const isChecked = formPermissions.includes(perm.id);
                     return (
-                      <label 
-                        key={perm.id} 
+                      <label
+                        key={perm.id}
                         className={`flex items-start gap-2.5 p-2 rounded cursor-pointer transition-colors ${
                           isChecked ? 'bg-white shadow-xs' : 'hover:bg-white/50'
                         }`}
@@ -881,7 +930,6 @@ export const AdminAccountsSection: React.FC = () => {
                 </div>
               </div>
 
-              {/* Status Toggle */}
               <div className="flex items-center justify-between p-3 bg-gray-50 rounded-sm">
                 <div>
                   <span className="text-xs font-bold text-brand-navy block">Account Status</span>
@@ -909,7 +957,6 @@ export const AdminAccountsSection: React.FC = () => {
                 </div>
               </div>
 
-              {/* Modal Actions */}
               <div className="flex justify-end gap-3 pt-4 border-t border-gray-100">
                 <button
                   type="button"
@@ -923,7 +970,7 @@ export const AdminAccountsSection: React.FC = () => {
                   disabled={submitting}
                   className="btn-primary py-2.5 px-6 text-xs font-bold uppercase tracking-wider flex items-center gap-2 disabled:opacity-50"
                 >
-                  {submitting ? 'Saving...' : (editingAdmin ? 'Update Privileges' : 'Save & Authorize Admin')}
+                  {submitting ? 'Saving...' : editingAdmin ? 'Update Privileges' : 'Save & Authorize Admin'}
                 </button>
               </div>
             </form>

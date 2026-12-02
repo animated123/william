@@ -5,6 +5,7 @@ import { doc, getDoc, collection, getDocs } from 'firebase/firestore';
 import { motion } from 'motion/react';
 import { Mail, Linkedin, ArrowLeft, Award, CheckCircle2, MapPin, Phone } from 'lucide-react';
 import { getTeamSlug, normalizeSlug, DEFAULT_TEAM_MEMBERS, TeamMember } from '../lib/teamUtils';
+import { sanitizeImageUrl } from '../lib/security';
 
 export const TeamMemberDetailPage = () => {
   const { slug, id } = useParams();
@@ -104,7 +105,7 @@ export const TeamMemberDetailPage = () => {
           <div className="flex flex-col md:flex-row gap-12 items-end">
             <div className="w-48 h-48 md:w-64 md:h-64 shrink-0 rounded-sm overflow-hidden shadow-2xl border-4 border-white/10 bg-brand-light">
                <img 
-                src={member.imageUrl} 
+                src={sanitizeImageUrl(member.imageUrl)} 
                 alt={member.name} 
                 className="w-full h-full object-cover grayscale hover:grayscale-0 transition-all duration-500"
               />

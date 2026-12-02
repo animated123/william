@@ -74,13 +74,12 @@
     },
     "Admin": {
       "title": "Admin",
-      "description": "User with portal access and administrative privileges",
+      "description": "User with portal access and administrative privileges (never stores passwords in Firestore)",
       "type": "object",
       "properties": {
         "name": { "type": "string", "description": "Full legal name" },
         "email": { "type": "string", "description": "Official email address" },
         "username": { "type": "string", "description": "Username for panel login" },
-        "password": { "type": "string", "description": "Admin login credential" },
         "role": { "type": "string", "enum": ["superadmin", "partner", "associate", "editor"], "description": "Administrative authority tier" },
         "designation": { "type": "string", "description": "Firm title e.g. Managing Partner, Senior Associate" },
         "permissions": { "type": "array", "items": { "type": "string" }, "description": "Granted portal permissions" },

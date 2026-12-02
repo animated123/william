@@ -4,6 +4,7 @@ import { collection, query, getDocs, orderBy } from 'firebase/firestore';
 import { motion } from 'motion/react';
 import { Link } from 'react-router-dom';
 import { Calendar, User, ArrowRight, Tag, BookOpen } from 'lucide-react';
+import { sanitizeImageUrl } from '../lib/security';
 
 interface BlogPost {
   id: string;
@@ -14,6 +15,15 @@ interface BlogPost {
   publishedAt: any;
   imageUrl: string;
   slug: string;
+}
+
+function extractPlainPreview(content: string): string {
+  if (!content) return '';
+  if (typeof window !== 'undefined' && /<[a-z][\s\S]*>/i.test(content)) {
+    const doc = new DOMParser().parseFromString(content, 'text/html');
+    return (doc.body.textContent || '').trim();
+  }
+  return content;
 }
 
 export const BlogListPage = () => {
@@ -80,7 +90,7 @@ export const BlogListPage = () => {
                 >
                   <div className="aspect-video relative overflow-hidden bg-gray-100">
                     <img 
-                      src={post.imageUrl || 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?q=80&w=2070&auto=format&fit=crop'} 
+                      src={sanitizeImageUrl(post.imageUrl)} 
                       alt={post.title} 
                       className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700"
                     />
@@ -93,14 +103,14 @@ export const BlogListPage = () => {
                   
                   <div className="p-8 space-y-4">
                     <div className="flex items-center gap-6 text-[10px] text-gray-400 uppercase tracking-widest font-bold">
-                      <div className="flex items-center gap-1"><Calendar size={12} /> {new Date(post.publishedAt?.seconds * 1000).toLocaleDateString()}</div>
+                      <div className="flex items-center gap-1"><Calendar size={12} /> {post.publishedAt?.seconds ? new Date(post.publishedAt.seconds * 1000).toLocaleDateString() : 'Recent'}</div>
                       <div className="flex items-center gap-1"><User size={12} /> {post.author}</div>
                     </div>
                     <h3 className="text-xl font-serif font-bold text-brand-navy group-hover:text-brand-blue transition-colors leading-tight line-clamp-2">
                       {post.title}
                     </h3>
                     <p className="text-gray-500 text-sm leading-relaxed line-clamp-3">
-                      {post.content.replace(/<[^>]*>?/gm, '')}
+                      {extractPlainPreview(post.content)}
                     </p>
                     <Link 
                       to={`/blog/${post.slug}`} 

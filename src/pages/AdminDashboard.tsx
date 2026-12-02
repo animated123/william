@@ -5,17 +5,19 @@ import {
   updateDoc, deleteDoc, addDoc, serverTimestamp 
 } from 'firebase/firestore';
 import { useNavigate, Link } from 'react-router-dom';
-import { signOut } from 'firebase/auth';
 import { 
   LayoutDashboard, Users, Calendar, MessageSquare, 
   Settings, LogOut, ChevronRight, Check, X, Clock,
   Plus, Edit2, Trash2, Save, Image as ImageIcon,
   Briefcase, BookOpen, User as UserIcon, Mail, Phone,
-  Menu, ExternalLink, Globe, ShieldCheck, UserPlus
+  Menu, ExternalLink, Globe, ShieldCheck, UserPlus,
+  Upload, Loader2, AlertTriangle, CheckCircle2
 } from 'lucide-react';
 import { getTeamSlug, DEFAULT_TEAM_MEMBERS } from '../lib/teamUtils';
 import { REAL_PRACTICE_SCENARIOS } from '../lib/caseScenariosData';
 import { AdminAccountsSection } from '../components/admin/AdminAccountsSection';
+import { useAdminAuth } from '../lib/adminAuth';
+import { sanitizeImageUrl } from '../lib/security';
 
 // --- Types ---
 interface PracticeArea {
@@ -62,34 +64,48 @@ export const AdminDashboard = () => {
   const [isEditing, setIsEditing] = useState<string | null>(null);
   const [editData, setEditData] = useState<any>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [imageUploadError, setImageUploadError] = useState<string | null>(null);
+  const [imageUploadSuccess, setImageUploadSuccess] = useState<string | null>(null);
   
+  const { token, admin, authReady, clearSession } = useAdminAuth();
   const navigate = useNavigate();
 
   useEffect(() => {
-    const checkAuth = auth.onAuthStateChanged(user => {
-      const isTempAdmin = sessionStorage.getItem('isTempAdmin') === 'true';
-      if (!user && !isTempAdmin) navigate('/admin/login');
-    });
+    if (!authReady) return;
+    if (!token || !admin) {
+      navigate('/admin/login', { replace: true });
+      return;
+    }
 
     const fetchData = async () => {
       setLoading(true);
       try {
-        const apptQuery = query(collection(db, 'appointments'), orderBy('createdAt', 'desc'));
-        const msgQuery = query(collection(db, 'contact_messages'), orderBy('createdAt', 'desc'));
         const practiceQuery = query(collection(db, 'practice_areas'), orderBy('title', 'asc'));
         const teamQuery = query(collection(db, 'team'), orderBy('order', 'asc'));
         const blogQuery = query(collection(db, 'blogs'), orderBy('publishedAt', 'desc'));
-        
-        const [apptSnap, msgSnap, practiceSnap, teamSnap, blogSnap] = await Promise.all([
-          getDocs(apptQuery),
-          getDocs(msgQuery),
+
+        const publicQueries = Promise.all([
           getDocs(practiceQuery),
           getDocs(teamQuery),
           getDocs(blogQuery)
         ]);
 
-        setAppointments(apptSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-        setMessages(msgSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+        const hasFirebaseSession = Boolean(auth.currentUser && !auth.currentUser.isAnonymous);
+        const privateQueries = hasFirebaseSession
+          ? Promise.all([
+              getDocs(query(collection(db, 'appointments'), orderBy('createdAt', 'desc'))),
+              getDocs(query(collection(db, 'contact_messages'), orderBy('createdAt', 'desc')))
+            ]).catch(() => [null, null] as const)
+          : Promise.resolve([null, null] as const);
+
+        const [[practiceSnap, teamSnap, blogSnap], [apptSnap, msgSnap]] = await Promise.all([
+          publicQueries,
+          privateQueries
+        ]);
+
+        if (apptSnap) setAppointments(apptSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+        if (msgSnap) setMessages(msgSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
         setPracticeAreas(practiceSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as PracticeArea)));
         setTeam(teamSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as TeamMember)));
         setBlogs(blogSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as BlogPost)));
@@ -101,13 +117,10 @@ export const AdminDashboard = () => {
     };
 
     fetchData();
-    return () => checkAuth();
-  }, [navigate]);
+  }, [authReady, token, admin, navigate]);
 
   const handleSignOut = async () => {
-    sessionStorage.removeItem('isTempAdmin');
-    sessionStorage.removeItem('currentAdmin');
-    await signOut(auth);
+    await clearSession();
     navigate('/');
   };
 
@@ -186,15 +199,80 @@ export const AdminDashboard = () => {
     }
   };
 
+  const handleTeamImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setImageUploadError(null);
+    setImageUploadSuccess(null);
+
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      setImageUploadError('Only JPEG, PNG, or WebP images are supported.');
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setImageUploadError('Image size must not exceed 5 MB.');
+      return;
+    }
+
+    if (!token) {
+      setImageUploadError('Session expired. Please sign in again.');
+      return;
+    }
+
+    setUploadingImage(true);
+    try {
+      const dataBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => reject(new Error('Failed to read selected file.'));
+        reader.readAsDataURL(file);
+      });
+
+      const res = await fetch('/api/admin/upload-image', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          dataBase64,
+          filename: file.name,
+          profileName: editData?.slug || editData?.name || 'team_profile'
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setImageUploadError(data.error || 'Failed to upload image.');
+        return;
+      }
+
+      setEditData((prev: any) => ({ ...prev, imageUrl: data.url }));
+      setImageUploadSuccess(`Saved to ${data.url}`);
+    } catch (err) {
+      console.error('Team image upload failed:', err);
+      setImageUploadError('Network error while uploading image.');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const hasPermission = (perm: string) =>
+    admin?.role === 'superadmin' || Boolean(admin?.permissions?.includes(perm));
+
   const navItems = [
-    { id: 'overview', icon: LayoutDashboard, label: 'Overview' },
-    { id: 'appointments', icon: Calendar, label: 'Appointments' },
-    { id: 'messages', icon: MessageSquare, label: 'Messages' },
-    { id: 'practice', icon: Briefcase, label: 'Practice Areas' },
-    { id: 'blogs', icon: BookOpen, label: 'Blog / Insights' },
-    { id: 'team', icon: Users, label: 'Team Members' },
-    { id: 'admins', icon: ShieldCheck, label: 'Admin Accounts' },
-  ];
+    { id: 'overview', icon: LayoutDashboard, label: 'Overview', perm: null },
+    { id: 'appointments', icon: Calendar, label: 'Appointments', perm: 'appointments' },
+    { id: 'messages', icon: MessageSquare, label: 'Messages', perm: 'messages' },
+    { id: 'practice', icon: Briefcase, label: 'Practice Areas', perm: 'practice' },
+    { id: 'blogs', icon: BookOpen, label: 'Blog / Insights', perm: 'blogs' },
+    { id: 'team', icon: Users, label: 'Team Members', perm: 'team' },
+    { id: 'admins', icon: ShieldCheck, label: 'Admin Accounts', perm: 'admins' },
+  ].filter(item => !item.perm || hasPermission(item.perm));
 
   const SidebarContent = () => (
     <>
@@ -283,21 +361,24 @@ export const AdminDashboard = () => {
           <div className="text-left md:text-right">
             <p className="text-[10px] uppercase tracking-widest text-gray-400 font-bold mb-1">Authenticated As</p>
             <p className="text-sm font-medium text-brand-navy">
-              {(() => {
-                const saved = sessionStorage.getItem('currentAdmin');
-                if (saved) {
-                  try {
-                    const parsed = JSON.parse(saved);
-                    return `${parsed.name} (${parsed.role?.toUpperCase() || 'ADMIN'})`;
-                  } catch (e) {}
-                }
-                return sessionStorage.getItem('isTempAdmin') === 'true' 
-                  ? 'Maina (System Admin)' 
-                  : auth.currentUser?.email || 'Firm Administrator';
-              })()}
+              {admin ? `${admin.name} (${admin.role.toUpperCase()})` : 'Firm Administrator'}
             </p>
           </div>
         </header>
+
+        {admin && admin.authMethod !== 'google' && (
+          <div className="mb-6 bg-amber-50 border border-amber-200 p-4 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900">
+            <span>
+              Signed in via portal credentials. Sign in with your verified Google Workspace email to manage Cloud Firestore appointments, messages, and website content.
+            </span>
+            <button
+              onClick={handleSignOut}
+              className="shrink-0 px-3 py-1.5 bg-brand-navy text-white text-[10px] font-bold uppercase tracking-wider rounded-sm"
+            >
+              Switch to Google Sign-In
+            </button>
+          </div>
+        )}
 
         {loading && !isEditing && (
           <div className="flex items-center justify-center py-20">
@@ -579,7 +660,12 @@ export const AdminDashboard = () => {
             <div className="flex justify-between items-center bg-white p-4 border border-gray-100 shadow-sm">
               <h2 className="text-lg font-serif font-bold text-brand-navy">Advocate Roster</h2>
               <button 
-                onClick={() => { setIsEditing('new'); setEditData({ name: '', role: '', bio: '', credentials: '', imageUrl: '', order: team.length + 1, slug: '' }); }}
+                onClick={() => {
+                  setImageUploadError(null);
+                  setImageUploadSuccess(null);
+                  setIsEditing('new');
+                  setEditData({ name: '', role: '', bio: '', credentials: '', imageUrl: '', order: team.length + 1, slug: '' });
+                }}
                 className="btn-primary flex items-center gap-2 text-[10px]"
               >
                 <Plus size={14} /> ADD MEMBER
@@ -637,17 +723,71 @@ export const AdminDashboard = () => {
                     onChange={e => setEditData({ ...editData, credentials: e.target.value })}
                   />
                 </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold uppercase text-gray-400">Profile Image URL</label>
-                  <div className="flex gap-4">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] font-bold uppercase text-gray-400">Profile Image</label>
+                    {admin?.role === 'superadmin' && (
+                      <span className="text-[9px] font-bold uppercase tracking-wider text-brand-gold">
+                        Super Admin Upload Enabled (/images/)
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center">
                     <input 
-                      className="flex-1 p-3 bg-brand-light border-none outline-none focus:ring-1 focus:ring-brand-gold text-sm"
+                      className="w-full sm:flex-1 p-3 bg-brand-light border-none outline-none focus:ring-1 focus:ring-brand-gold text-sm"
                       value={editData.imageUrl}
                       onChange={e => setEditData({ ...editData, imageUrl: e.target.value })}
-                      placeholder="https://..."
+                      placeholder="/images/advocate_name.jpg or https://..."
                     />
-                    {editData.imageUrl && <img src={editData.imageUrl} className="w-12 h-12 object-cover rounded-sm border border-gray-100" alt="" />}
+                    {editData.imageUrl && (
+                      <img
+                        src={sanitizeImageUrl(editData.imageUrl)}
+                        className="w-14 h-14 object-cover rounded-sm border border-gray-200 shrink-0 bg-brand-light"
+                        alt="Profile preview"
+                      />
+                    )}
                   </div>
+
+                  {admin?.role === 'superadmin' ? (
+                    <div className="p-3 bg-brand-light border border-dashed border-brand-gold/40 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <p className="text-xs font-bold text-brand-navy">Upload Profile Portrait to /images/</p>
+                        <p className="text-[10px] text-gray-500">JPEG, PNG, or WebP up to 5 MB. Stored under /images/ and linked automatically.</p>
+                      </div>
+                      <label className={`shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-sm text-[11px] font-bold uppercase tracking-wider cursor-pointer transition-colors ${
+                        uploadingImage
+                          ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
+                          : 'bg-brand-navy text-white hover:bg-brand-navy/90'
+                      }`}>
+                        {uploadingImage ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+                        {uploadingImage ? 'Uploading...' : 'Choose Image'}
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          onChange={handleTeamImageUpload}
+                          disabled={uploadingImage}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  ) : (
+                    <p className="text-[10px] text-gray-400">
+                      Uploading new portrait files to /images/ requires Super Admin privileges.
+                    </p>
+                  )}
+
+                  {imageUploadError && (
+                    <div className="flex items-center gap-2 text-xs text-red-700 bg-red-50 border border-red-200 px-3 py-2 rounded-sm">
+                      <AlertTriangle size={14} className="shrink-0" />
+                      <span>{imageUploadError}</span>
+                    </div>
+                  )}
+                  {imageUploadSuccess && (
+                    <div className="flex items-center gap-2 text-xs text-green-700 bg-green-50 border border-green-200 px-3 py-2 rounded-sm">
+                      <CheckCircle2 size={14} className="shrink-0" />
+                      <span>{imageUploadSuccess}</span>
+                    </div>
+                  )}
                 </div>
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold uppercase text-gray-400">Professional Biography</label>
@@ -660,7 +800,7 @@ export const AdminDashboard = () => {
                 </div>
                 <div className="flex gap-4 pt-4 border-t border-gray-100">
                   <button onClick={() => handleSave('team')} className="btn-primary flex items-center gap-2"><Save size={16} /> Save Profile</button>
-                  <button onClick={() => setIsEditing(null)} className="btn-secondary">Cancel</button>
+                  <button onClick={() => { setIsEditing(null); setImageUploadError(null); setImageUploadSuccess(null); }} className="btn-secondary">Cancel</button>
                 </div>
               </div>
             ) : (
@@ -669,7 +809,7 @@ export const AdminDashboard = () => {
                 {team.map(member => (
                   <div key={member.id} className="bg-white p-6 shadow-sm border border-gray-100 flex gap-6 hover:shadow-md transition-shadow group">
                     <div className="relative w-24 h-24 shrink-0 overflow-hidden rounded-sm bg-gray-50 border border-gray-100">
-                      <img src={member.imageUrl} className="w-full h-full object-cover grayscale group-hover:grayscale-0 transition-all duration-500" alt="" />
+                      <img src={sanitizeImageUrl(member.imageUrl)} className="w-full h-full object-cover grayscale group-hover:grayscale-0 transition-all duration-500" alt="" />
                     </div>
                     <div className="flex-1 flex flex-col justify-between min-w-0">
                       <div>
@@ -686,7 +826,7 @@ export const AdminDashboard = () => {
                         </a>
                       </div>
                       <div className="flex justify-end gap-1 mt-4">
-                        <button onClick={() => { setIsEditing(member.id); setEditData(member); }} className="p-2 text-brand-blue hover:bg-brand-light rounded-sm transition-colors" title="Edit"><Edit2 size={14} /></button>
+                        <button onClick={() => { setImageUploadError(null); setImageUploadSuccess(null); setIsEditing(member.id); setEditData(member); }} className="p-2 text-brand-blue hover:bg-brand-light rounded-sm transition-colors" title="Edit"><Edit2 size={14} /></button>
                         <button onClick={() => handleDelete('team', member.id)} className="p-2 text-red-500 hover:bg-red-50 rounded-sm transition-colors" title="Delete"><Trash2 size={14} /></button>
                       </div>
                     </div>
@@ -770,7 +910,7 @@ export const AdminDashboard = () => {
                 {blogs.map(post => (
                   <div key={post.id} className="bg-white overflow-hidden shadow-sm border border-gray-100 flex flex-col hover:shadow-lg transition-all group">
                     <div className="aspect-video bg-gray-50 relative overflow-hidden">
-                      <img src={post.imageUrl || 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?q=80&w=2070&auto=format&fit=crop'} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700" alt="" />
+                      <img src={sanitizeImageUrl(post.imageUrl)} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700" alt="" />
                       <span className="absolute top-3 left-3 bg-brand-gold text-brand-navy text-[8px] font-bold uppercase px-2 py-1 tracking-widest shadow-lg">{post.category}</span>
                     </div>
                     <div className="p-5 flex-1 flex flex-col justify-between">
@@ -779,7 +919,7 @@ export const AdminDashboard = () => {
                         <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest flex items-center gap-2">
                           <UserIcon size={10} className="text-brand-gold" /> {post.author} 
                           <span className="text-gray-200">|</span>
-                          <Calendar size={10} className="text-brand-gold" /> {new Date(post.publishedAt?.seconds * 1000).toLocaleDateString()}
+                          <Calendar size={10} className="text-brand-gold" /> {post.publishedAt?.seconds ? new Date(post.publishedAt.seconds * 1000).toLocaleDateString() : 'Recent'}
                         </p>
                       </div>
                       <div className="mt-6 flex justify-end gap-1 pt-4 border-t border-gray-50">
@@ -795,7 +935,7 @@ export const AdminDashboard = () => {
         )}
 
         {/* --- Admin Accounts Manager --- */}
-        {activeTab === 'admins' && (
+        {activeTab === 'admins' && hasPermission('admins') && (
           <AdminAccountsSection />
         )}
       </main>

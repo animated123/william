@@ -4,6 +4,8 @@ import { db } from '../lib/firebase';
 import { collection, query, where, getDocs, limit } from 'firebase/firestore';
 import { motion } from 'motion/react';
 import { Calendar, User, ArrowLeft, Tag, Share2, Facebook, Linkedin, Twitter } from 'lucide-react';
+import { SafeArticleContent } from '../lib/safeContent';
+import { sanitizeImageUrl } from '../lib/security';
 
 interface BlogPost {
   id: string;
@@ -57,7 +59,7 @@ export const BlogPostPage = () => {
       {/* Header Image */}
       <div className="h-[50vh] relative">
         <img 
-          src={post.imageUrl || 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?q=80&w=2070&auto=format&fit=crop'} 
+          src={sanitizeImageUrl(post.imageUrl)} 
           alt={post.title} 
           className="w-full h-full object-cover"
         />
@@ -85,14 +87,14 @@ export const BlogPostPage = () => {
               </div>
               <div className="flex items-center gap-2">
                 <Calendar className="text-brand-gold" size={14} />
-                <span>{new Date(post.publishedAt?.seconds * 1000).toLocaleDateString()}</span>
+                <span>{post.publishedAt?.seconds ? new Date(post.publishedAt.seconds * 1000).toLocaleDateString() : 'Recent'}</span>
               </div>
             </div>
           </div>
 
-          <div 
+          <SafeArticleContent
+            content={post.content}
             className="mt-12 prose prose-lg prose-brand-navy max-w-none prose-headings:font-serif prose-headings:font-bold prose-p:text-gray-600 prose-p:leading-relaxed"
-            dangerouslySetInnerHTML={{ __html: post.content }}
           />
 
           <div className="mt-16 pt-12 border-t border-gray-100 flex flex-col md:flex-row justify-between items-center gap-8">

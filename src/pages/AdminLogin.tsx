@@ -1,18 +1,52 @@
-import React, { useState } from 'react';
-import { auth, db } from '../lib/firebase';
-import { signInWithPopup, GoogleAuthProvider, signOut, signInAnonymously } from 'firebase/auth';
-import { doc, getDoc, getDocs, collection, query, where, setDoc } from 'firebase/firestore';
+import React, { useState, useEffect } from 'react';
+import { auth } from '../lib/firebase';
+import { signInWithPopup, GoogleAuthProvider, signOut } from 'firebase/auth';
 import { useNavigate } from 'react-router-dom';
-import { Shield, Lock, ArrowRight, User, Key, AlertCircle } from 'lucide-react';
+import { Shield, Lock, ArrowRight, User, Key, UserPlus, CheckCircle2 } from 'lucide-react';
+import { useAdminAuth } from '../lib/adminAuth';
 
 export const AdminLoginPage = () => {
   const [loading, setLoading] = useState(false);
+  const [checkingSetup, setCheckingSetup] = useState(true);
+  const [needsSetup, setNeedsSetup] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [loginMode, setLoginMode] = useState<'google' | 'username'>('username');
+  const [loginMode, setLoginMode] = useState<'google' | 'username'>('google');
+
+  // Login form state
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  
+
+  // First-run claim/setup state
+  const [setupName, setSetupName] = useState('');
+  const [setupEmail, setSetupEmail] = useState('');
+  const [setupUsername, setSetupUsername] = useState('');
+  const [setupPassword, setSetupPassword] = useState('');
+  const [setupConfirmPassword, setSetupConfirmPassword] = useState('');
+
+  const { token, setSession } = useAdminAuth();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (token) {
+      navigate('/admin/dashboard', { replace: true });
+      return;
+    }
+
+    const checkBootstrap = async () => {
+      try {
+        const res = await fetch('/api/admin/bootstrap-status');
+        if (res.ok) {
+          const data = await res.json();
+          setNeedsSetup(Boolean(data.needsSetup));
+        }
+      } catch (err) {
+        console.warn('Could not check admin setup status:', err);
+      } finally {
+        setCheckingSetup(false);
+      }
+    };
+    checkBootstrap();
+  }, [token, navigate]);
 
   const handleGoogleLogin = async () => {
     setLoading(true);
@@ -20,66 +54,26 @@ export const AdminLoginPage = () => {
     try {
       const provider = new GoogleAuthProvider();
       const result = await signInWithPopup(auth, provider);
-      const user = result.user;
+      const idToken = await result.user.getIdToken();
 
-      const isDev = user.email === 'ngugimaina4@gmail.com';
-      let isAuthorized = isDev;
-      let adminData: any = null;
+      const res = await fetch('/api/admin/login/google', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken })
+      });
 
-      try {
-        const adminDoc = await getDoc(doc(db, 'admins', user.uid));
-        if (adminDoc.exists()) {
-          isAuthorized = true;
-          adminData = adminDoc.data();
-        } else if (user.email) {
-          const q = query(collection(db, 'admins'), where('email', '==', user.email.toLowerCase()));
-          const snap = await getDocs(q);
-          if (!snap.empty) {
-            isAuthorized = true;
-            adminData = snap.docs[0].data();
-            try {
-              await setDoc(doc(db, 'admins', user.uid), { ...adminData, uid: user.uid }, { merge: true });
-            } catch (e) {
-              console.warn("Uid sync note:", e);
-            }
-          }
-        }
-      } catch (err) {
-        console.warn("Firestore admin lookup note:", err);
-      }
-
-      // Fallback check against local admin registry
-      if (!isAuthorized && user.email) {
-        const cached = localStorage.getItem('firm_admins_registry');
-        if (cached) {
-          try {
-            const list = JSON.parse(cached);
-            const found = list.find((a: any) => a.email?.toLowerCase() === user.email?.toLowerCase());
-            if (found && found.status !== 'suspended') {
-              isAuthorized = true;
-              adminData = found;
-            }
-          } catch (e) {}
-        }
-      }
-
-      if (isAuthorized) {
-        sessionStorage.removeItem('isTempAdmin');
-        sessionStorage.setItem('currentAdmin', JSON.stringify({
-          name: adminData?.name || user.displayName || 'Authorized Admin',
-          email: user.email,
-          role: adminData?.role || 'superadmin',
-          username: adminData?.username || user.email?.split('@')[0],
-          permissions: adminData?.permissions || ['appointments', 'messages', 'practice', 'blogs', 'team', 'admins']
-        }));
-        navigate('/admin/dashboard');
-      } else {
+      const data = await res.json();
+      if (!res.ok) {
         await signOut(auth);
-        setError("Unauthorized access. This Google account is not registered as an authorized firm administrator.");
+        setError(data.error || 'Unauthorized access. This area is restricted to authorized firm administrators.');
+        return;
       }
+
+      setSession(data.token, data.admin);
+      navigate('/admin/dashboard');
     } catch (err) {
-      console.error("Login error:", err);
-      setError("Failed to sign in. Please try again.");
+      console.error('Google login error:', err);
+      setError('Failed to sign in with Google. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -90,95 +84,81 @@ export const AdminLoginPage = () => {
     setLoading(true);
     setError(null);
 
-    const cleanUser = username.trim().toLowerCase();
-    const cleanPass = password.trim();
-
-    // 1. Check temporary bootstrap credentials ('maina' / 'maina')
-    const bootstrapDisabled = localStorage.getItem('disable_bootstrap_maina') === 'true';
-    const isMaina = !bootstrapDisabled && cleanUser === 'maina' && cleanPass === 'maina';
-
-    // 2. Check registered admin accounts
-    let matchedAdmin: any = null;
-
-    if (isMaina) {
-      matchedAdmin = {
-        name: 'Maina (System Admin)',
-        email: 'ngugimaina4@gmail.com',
-        username: 'maina',
-        role: 'superadmin',
-        designation: 'Managing Partner / System Administrator',
-        permissions: ['appointments', 'messages', 'practice', 'blogs', 'team', 'admins'],
-        status: 'active'
-      };
-    } else {
-      // Check local cache first
-      const localAdmins = localStorage.getItem('firm_admins_registry');
-      if (localAdmins) {
-        try {
-          const list = JSON.parse(localAdmins);
-          const found = list.find((a: any) => 
-            (a.username?.toLowerCase() === cleanUser || a.email?.toLowerCase() === cleanUser) &&
-            a.password === cleanPass
-          );
-          if (found) {
-            matchedAdmin = found;
-          }
-        } catch (e) {}
-      }
-
-      // Check Firestore if not found in local cache
-      if (!matchedAdmin) {
-        try {
-          const q = query(collection(db, 'admins'), where('username', '==', cleanUser));
-          const snap = await getDocs(q);
-          if (!snap.empty) {
-            const data = snap.docs[0].data();
-            if (data.password === cleanPass) {
-              matchedAdmin = data;
-            }
-          }
-        } catch (e) {
-          console.warn("Firestore query note:", e);
-        }
-      }
-    }
-
-    if (!matchedAdmin) {
-      setError("Invalid username or password. Please verify your administrator credentials.");
-      setLoading(false);
-      return;
-    }
-
-    if (matchedAdmin.status === 'suspended') {
-      setError("This administrator account has been suspended. Please contact the Managing Partner.");
-      setLoading(false);
-      return;
-    }
-
     try {
-      await signInAnonymously(auth);
-    } catch (err: any) {
-      console.warn("Anonymous sign-in skipped:", err);
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: username.trim(),
+          password
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || 'Invalid username or password.');
+        return;
+      }
+
+      setSession(data.token, data.admin);
+      navigate('/admin/dashboard');
+    } catch (err) {
+      console.error('Login error:', err);
+      setError('Unable to reach authentication server. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleInitialSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    if (setupPassword.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (setupPassword !== setupConfirmPassword) {
+      setError('Passwords do not match.');
+      return;
     }
 
-    sessionStorage.setItem('isTempAdmin', 'true');
-    sessionStorage.setItem('currentAdmin', JSON.stringify({
-      name: matchedAdmin.name,
-      email: matchedAdmin.email,
-      role: matchedAdmin.role || 'partner',
-      username: matchedAdmin.username || cleanUser,
-      designation: matchedAdmin.designation,
-      permissions: matchedAdmin.permissions || ['appointments', 'messages', 'practice', 'blogs', 'team']
-    }));
+    setLoading(true);
+    try {
+      const res = await fetch('/api/admin/bootstrap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: setupName.trim(),
+          email: setupEmail.trim(),
+          username: setupUsername.trim(),
+          password: setupPassword
+        })
+      });
 
-    navigate('/admin/dashboard');
-    setLoading(false);
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || 'Failed to complete initial administrator setup.');
+        if (res.status === 403) {
+          setNeedsSetup(false);
+        }
+        return;
+      }
+
+      setSession(data.token, data.admin);
+      navigate('/admin/dashboard');
+    } catch (err) {
+      console.error('Bootstrap setup error:', err);
+      setError('Failed to save initial administrator credentials.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-brand-navy p-4">
-      <div className="max-w-md w-full bg-white p-10 shadow-2xl rounded-sm">
-        <div className="text-center mb-10">
+      <div className="max-w-md w-full bg-white p-8 md:p-10 shadow-2xl rounded-sm">
+        <div className="text-center mb-8">
           <div className="w-16 h-16 bg-brand-gold/10 text-brand-gold rounded-full flex items-center justify-center mx-auto mb-6">
             <Shield size={32} />
           </div>
@@ -187,94 +167,164 @@ export const AdminLoginPage = () => {
         </div>
 
         {error && (
-          <div className="bg-red-50 text-red-600 p-4 mb-8 text-sm border-l-4 border-red-600">
+          <div className="bg-red-50 text-red-600 p-4 mb-6 text-sm border-l-4 border-red-600">
             {error}
           </div>
         )}
 
-        <div className="space-y-6">
-          {loginMode === 'google' ? (
-            <>
-              <button 
-                onClick={handleGoogleLogin}
-                disabled={loading}
-                className="w-full btn-primary py-4 flex items-center justify-center gap-3 disabled:opacity-50"
-              >
-                {loading ? 'Authenticating...' : (
-                  <>
-                    Sign in with Google <ArrowRight size={18} />
-                  </>
-                )}
-              </button>
-              <button 
-                onClick={() => setLoginMode('username')}
-                className="w-full text-brand-blue text-xs uppercase tracking-widest font-bold hover:underline"
-              >
-                Use Username Login
-              </button>
-            </>
-          ) : (
-            <form onSubmit={handleUsernameLogin} className="space-y-4">
-              <div className="space-y-1">
-                <label className="text-[10px] uppercase font-bold text-gray-400">Username</label>
-                <div className="relative">
-                  <User className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-300" size={16} />
-                  <input 
+        {checkingSetup ? (
+          <div className="flex items-center justify-center py-8">
+            <div className="w-8 h-8 border-2 border-brand-gold border-t-transparent rounded-full animate-spin"></div>
+          </div>
+        ) : (
+          <div className="space-y-6">
+            {needsSetup && (
+              <div className="bg-amber-50 border border-amber-200 p-4 rounded-sm space-y-3">
+                <div className="flex items-center gap-2 text-amber-900 font-bold text-xs uppercase tracking-wider">
+                  <UserPlus size={16} className="text-amber-700" />
+                  First-Run Administrator Setup
+                </div>
+                <p className="text-[11px] text-amber-800 leading-relaxed">
+                  Claim the initial Managing Partner account or sign in with your authorized Google account below. This setup form locks permanently once claimed.
+                </p>
+                <form onSubmit={handleInitialSetup} className="space-y-3 pt-1">
+                  <input
                     type="text"
                     required
-                    value={username}
-                    onChange={e => setUsername(e.target.value)}
-                    className="w-full pl-10 pr-4 py-3 bg-brand-light border-none outline-none focus:ring-1 focus:ring-brand-gold text-sm"
-                    placeholder="Enter username"
+                    value={setupName}
+                    onChange={e => setSetupName(e.target.value)}
+                    placeholder="Full Name (e.g. William Mbugua)"
+                    className="w-full px-3 py-2.5 bg-white border border-amber-200 outline-none focus:ring-1 focus:ring-brand-gold text-xs"
                   />
-                </div>
-              </div>
-              <div className="space-y-1">
-                <label className="text-[10px] uppercase font-bold text-gray-400">Password</label>
-                <div className="relative">
-                  <Key className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-300" size={16} />
-                  <input 
+                  <input
+                    type="email"
+                    required
+                    value={setupEmail}
+                    onChange={e => setSetupEmail(e.target.value)}
+                    placeholder="Official Email Address"
+                    className="w-full px-3 py-2.5 bg-white border border-amber-200 outline-none focus:ring-1 focus:ring-brand-gold text-xs"
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={setupUsername}
+                    onChange={e => setSetupUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_.-]/g, ''))}
+                    placeholder="Choose Username (3+ characters)"
+                    className="w-full px-3 py-2.5 bg-white border border-amber-200 outline-none focus:ring-1 focus:ring-brand-gold text-xs font-mono"
+                  />
+                  <input
                     type="password"
                     required
-                    value={password}
-                    onChange={e => setPassword(e.target.value)}
-                    className="w-full pl-10 pr-4 py-3 bg-brand-light border-none outline-none focus:ring-1 focus:ring-brand-gold text-sm"
-                    placeholder="Enter password"
+                    minLength={8}
+                    value={setupPassword}
+                    onChange={e => setSetupPassword(e.target.value)}
+                    placeholder="Create Strong Password (8+ chars)"
+                    className="w-full px-3 py-2.5 bg-white border border-amber-200 outline-none focus:ring-1 focus:ring-brand-gold text-xs"
                   />
-                </div>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={setupConfirmPassword}
+                    onChange={e => setSetupConfirmPassword(e.target.value)}
+                    placeholder="Confirm Password"
+                    className="w-full px-3 py-2.5 bg-white border border-amber-200 outline-none focus:ring-1 focus:ring-brand-gold text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full btn-primary py-3 text-xs flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    <CheckCircle2 size={15} />
+                    {loading ? 'Securing Account...' : 'Claim Initial Admin Account'}
+                  </button>
+                </form>
               </div>
-              <button 
-                type="submit"
-                disabled={loading}
-                className="w-full btn-primary py-4 flex items-center justify-center gap-3 disabled:opacity-50"
-              >
-                {loading ? 'Processing...' : 'Login to Dashboard'}
-              </button>
-              <button 
-                type="button"
-                onClick={() => setLoginMode('google')}
-                className="w-full text-brand-blue text-xs uppercase tracking-widest font-bold hover:underline"
-              >
-                Back to Google Login
-              </button>
-            </form>
-          )}
+            )}
 
-          <div className="p-4 bg-brand-light rounded-sm border border-gray-100 flex items-start gap-3">
-            <Lock className="text-brand-gold shrink-0 mt-1" size={18} />
-            <p className="text-[11px] text-gray-500 leading-relaxed uppercase tracking-wider">
-              By continuing, you agree that you are an authorized representative of the firm. 
-              Unauthorized access attempts are logged and monitored.
-            </p>
+            {loginMode === 'google' ? (
+              <>
+                <button
+                  onClick={handleGoogleLogin}
+                  disabled={loading}
+                  className="w-full btn-primary py-4 flex items-center justify-center gap-3 disabled:opacity-50"
+                >
+                  {loading ? 'Authenticating...' : (
+                    <>
+                      Sign in with Google <ArrowRight size={18} />
+                    </>
+                  )}
+                </button>
+                <button
+                  onClick={() => { setLoginMode('username'); setError(null); }}
+                  className="w-full text-brand-blue text-xs uppercase tracking-widest font-bold hover:underline"
+                >
+                  Use Username & Password
+                </button>
+              </>
+            ) : (
+              <form onSubmit={handleUsernameLogin} className="space-y-4">
+                <div className="space-y-1">
+                  <label className="text-[10px] uppercase font-bold text-gray-400">Username or Email</label>
+                  <div className="relative">
+                    <User className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-300" size={16} />
+                    <input
+                      type="text"
+                      required
+                      value={username}
+                      onChange={e => setUsername(e.target.value)}
+                      className="w-full pl-10 pr-4 py-3 bg-brand-light border-none outline-none focus:ring-1 focus:ring-brand-gold text-sm"
+                      placeholder="Enter username"
+                    />
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] uppercase font-bold text-gray-400">Password</label>
+                  <div className="relative">
+                    <Key className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-300" size={16} />
+                    <input
+                      type="password"
+                      required
+                      value={password}
+                      onChange={e => setPassword(e.target.value)}
+                      className="w-full pl-10 pr-4 py-3 bg-brand-light border-none outline-none focus:ring-1 focus:ring-brand-gold text-sm"
+                      placeholder="Enter password"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full btn-primary py-4 flex items-center justify-center gap-3 disabled:opacity-50"
+                >
+                  {loading ? 'Verifying...' : 'Login to Dashboard'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setLoginMode('google'); setError(null); }}
+                  className="w-full text-brand-blue text-xs uppercase tracking-widest font-bold hover:underline"
+                >
+                  Back to Google Login
+                </button>
+              </form>
+            )}
+
+            <div className="p-4 bg-brand-light rounded-sm border border-gray-100 flex items-start gap-3">
+              <Lock className="text-brand-gold shrink-0 mt-1" size={18} />
+              <p className="text-[11px] text-gray-500 leading-relaxed uppercase tracking-wider">
+                By continuing, you agree that you are an authorized representative of the firm.
+                Unauthorized access attempts are logged and monitored.
+              </p>
+            </div>
+
+            <button
+              onClick={() => navigate('/')}
+              className="w-full text-gray-400 text-xs uppercase tracking-widest hover:text-brand-navy transition-colors"
+            >
+              Return to Public Website
+            </button>
           </div>
-
-          <button 
-            onClick={() => navigate('/')}
-            className="w-full text-gray-400 text-xs uppercase tracking-widest hover:text-brand-navy transition-colors"
-          >
-            Return to Public Website
-          </button>
-        </div>
+        )}
       </div>
     </div>
   );

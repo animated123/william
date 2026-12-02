@@ -15,67 +15,120 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isPrimaryAdmin() {
+      return isEmailVerified() && request.auth.token.email == 'ngugimaina4@gmail.com';
+    }
+
+    function isActiveAdminDoc(path) {
+      return exists(path) && (!('status' in get(path).data) || get(path).data.status == 'active');
+    }
+
     function isAdmin() {
-      return isSignedIn() && (
-        request.auth.token.firebase.sign_in_provider == 'anonymous' ||
-        request.auth.token.email == 'ngugimaina4@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      return isPrimaryAdmin() || (
+        isEmailVerified() && (
+          isActiveAdminDoc(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+          (request.auth.token.email != null && isActiveAdminDoc(/databases/$(database)/documents/admins/$(request.auth.token.email)))
+        )
       );
     }
 
-    function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    function isSuperAdmin() {
+      return isPrimaryAdmin() || (
+        isEmailVerified() && (
+          (isActiveAdminDoc(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+           get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'superadmin') ||
+          (request.auth.token.email != null &&
+           isActiveAdminDoc(/databases/$(database)/documents/admins/$(request.auth.token.email)) &&
+           get(/databases/$(database)/documents/admins/$(request.auth.token.email)).data.role == 'superadmin')
+        )
+      );
     }
 
     function incoming() {
       return request.resource.data;
     }
 
-    function existing() {
-      return resource.data;
-    }
-
     // 3. Entity Validations
     function isValidPracticeArea(data) {
       return data.keys().hasAll(['title', 'description', 'slug']) &&
              data.keys().hasOnly(['title', 'description', 'slug', 'statutoryFramework', 'caseScenarios', 'icon', 'createdAt', 'updatedAt']) &&
-             data.title is string && data.title.size() <= 200 &&
-             data.description is string && data.description.size() <= 5000 &&
-             data.slug is string && data.slug.size() <= 100;
+             data.title is string && data.title.size() > 0 && data.title.size() <= 200 &&
+             data.description is string && data.description.size() > 0 && data.description.size() <= 5000 &&
+             data.slug is string && data.slug.size() > 0 && data.slug.size() <= 100;
+    }
+
+    function isValidTeamMember(data) {
+      return data.keys().hasAll(['name', 'role', 'order']) &&
+             data.keys().hasOnly(['name', 'role', 'bio', 'imageUrl', 'credentials', 'order', 'slug', 'createdAt', 'updatedAt']) &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 150 &&
+             data.role is string && data.role.size() > 0 && data.role.size() <= 150 &&
+             data.order is number &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 10000)) &&
+             (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 1000)) &&
+             (!('credentials' in data) || (data.credentials is string && data.credentials.size() <= 500)) &&
+             (!('slug' in data) || (data.slug is string && data.slug.size() <= 150));
+    }
+
+    function isValidBlogPost(data) {
+      return data.keys().hasAll(['title', 'content', 'slug']) &&
+             data.keys().hasOnly(['title', 'content', 'author', 'category', 'publishedAt', 'imageUrl', 'slug', 'createdAt', 'updatedAt']) &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 300 &&
+             data.content is string && data.content.size() > 0 && data.content.size() <= 50000 &&
+             data.slug is string && data.slug.size() > 0 && data.slug.size() <= 200 &&
+             (!('author' in data) || (data.author is string && data.author.size() <= 150)) &&
+             (!('category' in data) || (data.category is string && data.category.size() <= 100)) &&
+             (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 1000));
     }
 
     function isValidAppointment(data) {
       return data.keys().hasAll(['clientName', 'clientEmail', 'date', 'status', 'createdAt']) &&
              data.keys().hasOnly(['clientName', 'clientEmail', 'clientPhone', 'date', 'time', 'status', 'message', 'createdAt']) &&
-             data.clientName is string && data.clientName.size() <= 100 &&
-             data.clientEmail is string && data.clientEmail.size() <= 100 &&
-             data.status in ['pending', 'confirmed', 'cancelled', 'completed'] &&
+             data.clientName is string && data.clientName.size() > 0 && data.clientName.size() <= 100 &&
+             data.clientEmail is string && data.clientEmail.size() > 3 && data.clientEmail.size() <= 100 &&
+             data.date is string && data.date.size() > 0 && data.date.size() <= 40 &&
+             (!('clientPhone' in data) || (data.clientPhone is string && data.clientPhone.size() <= 30)) &&
+             (!('time' in data) || (data.time is string && data.time.size() <= 30)) &&
+             (!('message' in data) || (data.message is string && data.message.size() <= 2000)) &&
+             data.status == 'pending' &&
              data.createdAt == request.time;
     }
 
     function isValidContactMessage(data) {
       return data.keys().hasAll(['name', 'email', 'message', 'createdAt']) &&
              data.keys().hasOnly(['name', 'email', 'subject', 'message', 'createdAt']) &&
-             data.name is string && data.name.size() <= 100 &&
-             data.email is string && data.email.size() <= 100 &&
-             data.message is string && data.message.size() <= 2000 &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.email is string && data.email.size() > 3 && data.email.size() <= 100 &&
+             (!('subject' in data) || (data.subject is string && data.subject.size() <= 200)) &&
+             data.message is string && data.message.size() > 0 && data.message.size() <= 2000 &&
              data.createdAt == request.time;
+    }
+
+    function isValidAdminDoc(data) {
+      return !('password' in data) &&
+             !('passwordHash' in data) &&
+             data.keys().hasAll(['email', 'role']) &&
+             data.email is string && data.email.size() > 3 && data.email.size() <= 150 &&
+             data.role in ['superadmin', 'partner', 'associate', 'editor'] &&
+             (!('status' in data) || data.status in ['active', 'suspended']);
     }
 
     // 4. Collection Matches
     match /practice_areas/{areaId} {
       allow read: if true;
-      allow write: if isAdmin() && isValidPracticeArea(incoming());
+      allow create, update: if isAdmin() && isValidPracticeArea(incoming());
+      allow delete: if isAdmin();
     }
 
     match /team/{memberId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow create, update: if isAdmin() && isValidTeamMember(incoming());
+      allow delete: if isAdmin();
     }
 
     match /blogs/{blogId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow create, update: if isAdmin() && isValidBlogPost(incoming());
+      allow delete: if isAdmin();
     }
 
     match /appointments/{appointmentId} {
@@ -89,7 +142,9 @@ service cloud.firestore {
     }
 
     match /admins/{adminId} {
-      allow read, write: if isAdmin();
+      allow read: if isSuperAdmin() || (isAdmin() && (adminId == request.auth.uid || (request.auth.token.email != null && adminId == request.auth.token.email)));
+      allow create, update: if isSuperAdmin() && isValidAdminDoc(incoming());
+      allow delete: if isSuperAdmin();
     }
   }
 }
