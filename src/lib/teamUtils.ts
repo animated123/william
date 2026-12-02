@@ -4,7 +4,7 @@ export interface TeamMember {
   role: string;
   bio: string;
   imageUrl: string;
-  credentials: string;
+  credentials?: string;
   order: number;
   slug?: string;
 }

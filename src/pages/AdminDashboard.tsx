@@ -40,7 +40,7 @@ interface TeamMember {
   role: string;
   bio: string;
   imageUrl: string;
-  credentials: string;
+  credentials?: string;
   order: number;
   slug?: string;
 }
@@ -456,7 +456,7 @@ export const AdminDashboard = () => {
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <button 
-                    onClick={() => { setActiveTab('team'); setIsEditing('new'); setEditData({ name: '', role: '', bio: '', credentials: '', imageUrl: '', order: team.length + 1, slug: '' }); }}
+                    onClick={() => { setActiveTab('team'); setIsEditing('new'); setEditData({ name: '', role: '', bio: '', imageUrl: '', order: team.length + 1, slug: '' }); }}
                     className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-gray-100 rounded-sm hover:border-brand-gold hover:bg-brand-gold/5 transition-all group"
                   >
                     <Users className="text-brand-gold mb-3 group-hover:scale-110 transition-transform" size={28} />
@@ -677,7 +677,7 @@ export const AdminDashboard = () => {
                   setImageUploadError(null);
                   setImageUploadSuccess(null);
                   setIsEditing('new');
-                  setEditData({ name: '', role: '', bio: '', credentials: '', imageUrl: '', order: team.length + 1, slug: '' });
+                  setEditData({ name: '', role: '', bio: '', imageUrl: '', order: team.length + 1, slug: '' });
                 }}
                 className="btn-primary flex items-center gap-2 text-[10px]"
               >
@@ -728,22 +728,12 @@ export const AdminDashboard = () => {
                   <p className="text-[9px] text-gray-400">Public profile will be located at /team/{editData.slug || 'member_name'}</p>
                 </div>
 
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold uppercase text-gray-400">Academic Credentials (e.g. LLB, LLM)</label>
-                  <input 
-                    className="w-full p-3 bg-brand-light border-none outline-none focus:ring-1 focus:ring-brand-gold text-sm"
-                    value={editData.credentials}
-                    onChange={e => setEditData({ ...editData, credentials: e.target.value })}
-                  />
-                </div>
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="text-[10px] font-bold uppercase text-gray-400">Profile Image</label>
-                    {admin?.role === 'superadmin' && (
-                      <span className="text-[9px] font-bold uppercase tracking-wider text-brand-gold">
-                        Super Admin Upload Enabled (/images/)
-                      </span>
-                    )}
+                    <span className="text-[9px] font-bold uppercase tracking-wider text-brand-gold">
+                      Admin Upload Enabled (/images/)
+                    </span>
                   </div>
                   <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center">
                     <input 
@@ -761,33 +751,27 @@ export const AdminDashboard = () => {
                     )}
                   </div>
 
-                  {admin?.role === 'superadmin' ? (
-                    <div className="p-3 bg-brand-light border border-dashed border-brand-gold/40 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="space-y-0.5">
-                        <p className="text-xs font-bold text-brand-navy">Upload Profile Portrait to /images/</p>
-                        <p className="text-[10px] text-gray-500">JPEG, PNG, or WebP up to 5 MB. Stored under /images/ and linked automatically.</p>
-                      </div>
-                      <label className={`shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-sm text-[11px] font-bold uppercase tracking-wider cursor-pointer transition-colors ${
-                        uploadingImage
-                          ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
-                          : 'bg-brand-navy text-white hover:bg-brand-navy/90'
-                      }`}>
-                        {uploadingImage ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-                        {uploadingImage ? 'Uploading...' : 'Choose Image'}
-                        <input
-                          type="file"
-                          accept="image/jpeg,image/png,image/webp"
-                          onChange={handleTeamImageUpload}
-                          disabled={uploadingImage}
-                          className="hidden"
-                        />
-                      </label>
+                  <div className="p-3 bg-brand-light border border-dashed border-brand-gold/40 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-bold text-brand-navy">Upload Profile Portrait to /images/</p>
+                      <p className="text-[10px] text-gray-500">JPEG, PNG, or WebP up to 5 MB. Stored under /images/ and linked automatically.</p>
                     </div>
-                  ) : (
-                    <p className="text-[10px] text-gray-400">
-                      Uploading new portrait files to /images/ requires Super Admin privileges.
-                    </p>
-                  )}
+                    <label className={`shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-sm text-[11px] font-bold uppercase tracking-wider cursor-pointer transition-colors ${
+                      uploadingImage
+                        ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
+                        : 'bg-brand-navy text-white hover:bg-brand-navy/90'
+                    }`}>
+                      {uploadingImage ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+                      {uploadingImage ? 'Uploading...' : 'Choose Image'}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={handleTeamImageUpload}
+                        disabled={uploadingImage}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
 
                   {imageUploadError && (
                     <div className="flex items-center gap-2 text-xs text-red-700 bg-red-50 border border-red-200 px-3 py-2 rounded-sm">
@@ -828,7 +812,6 @@ export const AdminDashboard = () => {
                       <div>
                         <h3 className="font-serif font-bold text-brand-navy text-sm truncate">{member.name}</h3>
                         <p className="text-[9px] uppercase font-bold text-brand-gold tracking-widest mb-1">{member.role}</p>
-                        <p className="text-[10px] text-gray-400 truncate">{member.credentials}</p>
                         <a 
                           href={`/team/${getTeamSlug(member)}`} 
                           target="_blank" 

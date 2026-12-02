@@ -248,15 +248,38 @@ function requireAdminManagementPermission(req: AuthenticatedRequest, res: Respon
   return next();
 }
 
-function requireSuperAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+function requireImageUploadPermission(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const admin = req.admin;
   if (!admin) {
     return res.status(401).json({ error: 'Authentication required.' });
   }
-  if (admin.role !== 'superadmin') {
-    return res.status(403).json({ error: 'Forbidden: Only a Super Admin can upload profile images.' });
+  if (
+    admin.role !== 'superadmin' &&
+    !admin.permissions.includes('team') &&
+    !admin.permissions.includes('admins') &&
+    !admin.permissions.includes('blogs')
+  ) {
+    return res.status(403).json({ error: 'Forbidden: Profile or content management permission required to upload images.' });
   }
   return next();
+}
+
+const primaryImagesDir = path.resolve(baseDir, 'images');
+const fallbackImagesDir = path.resolve(os.tmpdir(), 'william-co-images');
+
+function resolveWritableImagesDir(): string {
+  for (const dir of [primaryImagesDir, fallbackImagesDir]) {
+    try {
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.accessSync(dir, fs.constants.W_OK);
+      return dir;
+    } catch {
+      // Try fallback directory
+    }
+  }
+  return fallbackImagesDir;
 }
 
 function detectImageExtension(buffer: Buffer): '.jpg' | '.png' | '.webp' | null {
@@ -388,7 +411,8 @@ async function createServer() {
   app.use(scannerShieldMiddleware);
 
   // 2. Serve public assets (including /robots.txt, /favicon.png, /images/*) cleanly before Vite catch-all
-  app.use('/images', express.static(path.resolve(baseDir, 'images'), { dotfiles: 'ignore' }));
+  app.use('/images', express.static(primaryImagesDir, { dotfiles: 'ignore' }));
+  app.use('/images', express.static(fallbackImagesDir, { dotfiles: 'ignore' }));
   app.use('/images', express.static(path.resolve(baseDir, 'public/images'), { dotfiles: 'ignore' }));
   app.use(express.static(path.resolve(baseDir, 'public'), { dotfiles: 'ignore' }));
 
@@ -647,9 +671,9 @@ async function createServer() {
     return res.json({ admin: req.admin });
   });
 
-  // Upload Profile Image to /images/ (Super Admin Only)
+  // Upload Profile Image to /images/ (Authorized Admins)
   const uploadJsonParser = express.json({ limit: '8mb' });
-  app.post('/api/admin/upload-image', requireAdmin, requireSuperAdmin, uploadJsonParser, (req: AuthenticatedRequest, res) => {
+  app.post('/api/admin/upload-image', requireAdmin, requireImageUploadPermission, uploadJsonParser, (req: AuthenticatedRequest, res) => {
     const { dataBase64, profileName, filename } = req.body || {};
     if (typeof dataBase64 !== 'string' || !dataBase64.trim()) {
       return res.status(400).json({ error: 'No image data provided.' });
@@ -686,11 +710,7 @@ async function createServer() {
       .slice(0, 48) || 'profile';
 
     const safeFileName = `${cleanBase}_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}${ext}`;
-    const imagesDir = path.resolve(baseDir, 'images');
-
-    if (!fs.existsSync(imagesDir)) {
-      fs.mkdirSync(imagesDir, { recursive: true });
-    }
+    const imagesDir = resolveWritableImagesDir();
 
     const targetPath = path.resolve(imagesDir, safeFileName);
     if (!targetPath.startsWith(imagesDir + path.sep)) {

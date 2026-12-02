@@ -809,7 +809,7 @@ export const AdminAccountsSection: React.FC = () => {
             </div>
 
             <form onSubmit={handleSubmit} className="p-6 md:p-8 space-y-6 max-h-[80vh] overflow-y-auto">
-              {/* Profile Image Upload (Super Admin Only) */}
+              {/* Profile Image Upload (Authorized Admins) */}
               <div className="p-4 bg-brand-light border border-gray-200 rounded-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-4">
                   {formAvatarUrl ? (
@@ -833,45 +833,38 @@ export const AdminAccountsSection: React.FC = () => {
                     {avatarError && (
                       <p className="text-[11px] text-red-600 font-medium">{avatarError}</p>
                     )}
-                    {currentAdmin?.role !== 'superadmin' && (
-                      <p className="text-[10px] text-gray-400">
-                        Only Super Admin accounts can upload profile images to /images/.
-                      </p>
-                    )}
                   </div>
                 </div>
 
-                {currentAdmin?.role === 'superadmin' && (
-                  <div className="flex items-center gap-2 shrink-0">
-                    <label
-                      className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-sm text-[10px] font-bold uppercase tracking-wider cursor-pointer transition-colors ${
-                        uploadingAvatar
-                          ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
-                          : 'bg-brand-navy text-white hover:bg-brand-navy/90'
-                      }`}
+                <div className="flex items-center gap-2 shrink-0">
+                  <label
+                    className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-sm text-[10px] font-bold uppercase tracking-wider cursor-pointer transition-colors ${
+                      uploadingAvatar
+                        ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
+                        : 'bg-brand-navy text-white hover:bg-brand-navy/90'
+                    }`}
+                  >
+                    {uploadingAvatar ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
+                    {uploadingAvatar ? 'Uploading...' : 'Upload Image'}
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handleAvatarUpload}
+                      disabled={uploadingAvatar}
+                      className="hidden"
+                    />
+                  </label>
+                  {formAvatarUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setFormAvatarUrl('')}
+                      className="p-2 text-gray-400 hover:text-red-600 hover:bg-white rounded-sm border border-gray-200 transition-colors"
+                      title="Remove Profile Image"
                     >
-                      {uploadingAvatar ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
-                      {uploadingAvatar ? 'Uploading...' : 'Upload Image'}
-                      <input
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        onChange={handleAvatarUpload}
-                        disabled={uploadingAvatar}
-                        className="hidden"
-                      />
-                    </label>
-                    {formAvatarUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setFormAvatarUrl('')}
-                        className="p-2 text-gray-400 hover:text-red-600 hover:bg-white rounded-sm border border-gray-200 transition-colors"
-                        title="Remove Profile Image"
-                      >
-                        <X size={14} />
-                      </button>
-                    )}
-                  </div>
-                )}
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

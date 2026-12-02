@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { db } from '../lib/firebase';
 import { doc, getDoc, collection, getDocs } from 'firebase/firestore';
 import { motion } from 'motion/react';
-import { Mail, Linkedin, ArrowLeft, Award, CheckCircle2, MapPin, Phone } from 'lucide-react';
+import { Mail, Linkedin, ArrowLeft, MapPin, Phone } from 'lucide-react';
 import { getTeamSlug, normalizeSlug, DEFAULT_TEAM_MEMBERS, TeamMember } from '../lib/teamUtils';
 import { sanitizeImageUrl } from '../lib/security';
 
@@ -117,9 +117,6 @@ export const TeamMemberDetailPage = () => {
               <h1 className="text-4xl md:text-6xl font-serif font-bold text-white leading-tight">
                 {member.name}
               </h1>
-              <p className="text-brand-gold/80 text-sm font-bold uppercase tracking-[0.2em]">
-                {member.credentials}
-              </p>
             </div>
           </div>
         </div>
@@ -140,35 +137,16 @@ export const TeamMemberDetailPage = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                <div className="p-8 bg-brand-light border-l-4 border-l-brand-blue space-y-4">
-                  <h4 className="font-bold text-brand-navy flex items-center gap-2">
-                    <Award className="text-brand-gold" size={20} /> Qualifications
-                  </h4>
-                  <ul className="space-y-2">
-                    {(member.credentials ? member.credentials.split(',') : [member.role, 'Practicing Advocate']).map((cred, i) => {
-                      const trimmed = cred.trim();
-                      if (!trimmed) return null;
-                      return (
-                        <li key={i} className="text-sm text-gray-500 flex items-start gap-2">
-                          <CheckCircle2 className="text-brand-blue shrink-0 mt-1" size={14} />
-                          {trimmed}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-                <div className="p-8 bg-brand-light border-l-4 border-l-brand-gold space-y-4">
-                  <h4 className="font-bold text-brand-navy flex items-center gap-2">
-                    <Linkedin className="text-brand-blue" size={20} /> Connected
-                  </h4>
-                  <p className="text-sm text-gray-500 leading-relaxed">
-                    Committed to professional excellence and staying connected with the global legal community.
-                  </p>
-                  <div className="flex gap-4">
-                    <a href="#" className="text-brand-blue hover:text-brand-navy transition-colors"><Linkedin size={20} /></a>
-                    <a href={`mailto:info@williamadvocates.co.ke`} className="text-brand-blue hover:text-brand-navy transition-colors"><Mail size={20} /></a>
-                  </div>
+              <div className="p-8 bg-brand-light border-l-4 border-l-brand-gold space-y-4">
+                <h4 className="font-bold text-brand-navy flex items-center gap-2">
+                  <Linkedin className="text-brand-blue" size={20} /> Connected
+                </h4>
+                <p className="text-sm text-gray-500 leading-relaxed">
+                  Committed to professional excellence and staying connected with the global legal community.
+                </p>
+                <div className="flex gap-4">
+                  <a href="#" className="text-brand-blue hover:text-brand-navy transition-colors"><Linkedin size={20} /></a>
+                  <a href={`mailto:info@williamadvocates.co.ke`} className="text-brand-blue hover:text-brand-navy transition-colors"><Mail size={20} /></a>
                 </div>
               </div>
             </div>

@@ -97,9 +97,6 @@ export const TeamPage = () => {
                       <Link to={`/team/${memberSlug}`} className="hover:text-brand-blue transition-colors">
                         <h3 className="text-2xl font-serif font-bold text-brand-navy">{member.name}</h3>
                       </Link>
-                      <p className="text-brand-blue/80 text-xs font-bold uppercase tracking-widest leading-relaxed border-y border-gray-100 py-2">
-                        {member.credentials}
-                      </p>
                       <p className="text-gray-500 text-sm leading-relaxed line-clamp-4">
                         {member.bio}
                       </p>
