@@ -1,12 +1,16 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { auth, db } from '../../lib/firebase';
-import { doc, setDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, getDocs, setDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
 import {
   ShieldCheck, UserPlus, Eye, EyeOff, Copy, Check, Trash2, Edit2,
   Search, Filter, Sparkles, UserCheck, RefreshCw, X,
   CheckCircle2, AlertTriangle, Info, UserX, Upload, Loader2
 } from 'lucide-react';
-import { useAdminAuth } from '../../lib/adminAuth';
+import {
+  useAdminAuth,
+  safeParseJsonResponse,
+  isStaticHostUnavailableResponse
+} from '../../lib/adminAuth';
 import { sanitizeImageUrl } from '../../lib/security';
 
 export interface AdminAccount {
@@ -85,27 +89,60 @@ export const AdminAccountsSection: React.FC = () => {
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [isFirestoreOnlyMode, setIsFirestoreOnlyMode] = useState(token === 'firebase-direct');
+
+  const loadAdminsFromFirestore = useCallback(async () => {
+    const snap = await getDocs(collection(db, 'admins'));
+    const list: AdminAccount[] = snap.docs.map(d => {
+      const data = d.data() as any;
+      return {
+        id: d.id,
+        name: data.name || d.id,
+        email: data.email || d.id,
+        username: data.username || (data.email ? String(data.email).split('@')[0] : d.id),
+        role: data.role || 'partner',
+        designation: data.designation || '',
+        permissions: Array.isArray(data.permissions) ? data.permissions : [],
+        status: data.status === 'suspended' ? 'suspended' : 'active',
+        avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : undefined
+      };
+    });
+    setAdmins(list);
+  }, []);
 
   const loadAdmins = useCallback(async () => {
     if (!token) return;
     setLoading(true);
     try {
+      if (token === 'firebase-direct') {
+        setIsFirestoreOnlyMode(true);
+        await loadAdminsFromFirestore();
+        return;
+      }
+
       const res = await fetch('/api/admin/accounts', {
         headers: { Authorization: `Bearer ${token}` }
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setFeedback({ type: 'error', message: data.error || 'Failed to load administrator accounts.' });
+      const data = await safeParseJsonResponse(res);
+      if (isStaticHostUnavailableResponse(res, data)) {
+        setIsFirestoreOnlyMode(true);
+        await loadAdminsFromFirestore();
         return;
       }
+
+      if (!res.ok || !data) {
+        setFeedback({ type: 'error', message: data?.error || 'Failed to load administrator accounts.' });
+        return;
+      }
+      setIsFirestoreOnlyMode(false);
       setAdmins(Array.isArray(data.admins) ? data.admins : []);
     } catch (err) {
       console.error('Error loading admin accounts:', err);
-      setFeedback({ type: 'error', message: 'Network error while fetching administrator accounts.' });
+      setFeedback({ type: 'error', message: 'Failed to load administrator accounts.' });
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, loadAdminsFromFirestore]);
 
   useEffect(() => {
     loadAdmins();
@@ -176,6 +213,11 @@ export const AdminAccountsSection: React.FC = () => {
       return;
     }
 
+    if (isFirestoreOnlyMode) {
+      setAvatarError('Uploading portrait files to /images/ requires running the Node server (npm start).');
+      return;
+    }
+
     setUploadingAvatar(true);
     try {
       const dataBase64 = await new Promise<string>((resolve, reject) => {
@@ -198,9 +240,13 @@ export const AdminAccountsSection: React.FC = () => {
         })
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        setAvatarError(data.error || 'Failed to upload profile image.');
+      const data = await safeParseJsonResponse(res);
+      if (isStaticHostUnavailableResponse(res, data)) {
+        setAvatarError('Image file upload requires the Node server (npm start).');
+        return;
+      }
+      if (!res.ok || !data) {
+        setAvatarError(data?.error || 'Failed to upload profile image.');
         return;
       }
 
@@ -264,22 +310,61 @@ export const AdminAccountsSection: React.FC = () => {
       return;
     }
 
-    if (!editingAdmin && (!formPassword || formPassword.length < 8)) {
+    if (!isFirestoreOnlyMode && !editingAdmin && (!formPassword || formPassword.length < 8)) {
       setFeedback({ type: 'error', message: 'Password must be at least 8 characters long.' });
       return;
     }
 
-    if (editingAdmin && formPassword && formPassword.length < 8) {
+    if (!isFirestoreOnlyMode && editingAdmin && formPassword && formPassword.length < 8) {
       setFeedback({ type: 'error', message: 'New password must be at least 8 characters long.' });
       return;
     }
 
     setSubmitting(true);
     try {
+      const cleanEmail = formEmail.trim().toLowerCase();
+      const cleanUsername = formUsername.trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+
+      if (isFirestoreOnlyMode) {
+        const firestoreAdmin: AdminAccount = {
+          id: cleanEmail,
+          name: formName.trim(),
+          email: cleanEmail,
+          username: cleanUsername,
+          role: formRole,
+          designation: formDesignation.trim() || ROLE_PRESETS[formRole].label,
+          permissions: formPermissions,
+          status: formStatus,
+          ...(formAvatarUrl.trim() ? { avatarUrl: formAvatarUrl.trim() } : {})
+        };
+        await setDoc(
+          doc(db, 'admins', cleanEmail),
+          {
+            name: firestoreAdmin.name,
+            email: firestoreAdmin.email,
+            username: firestoreAdmin.username,
+            role: firestoreAdmin.role,
+            designation: firestoreAdmin.designation,
+            permissions: firestoreAdmin.permissions,
+            status: firestoreAdmin.status,
+            ...(firestoreAdmin.avatarUrl ? { avatarUrl: firestoreAdmin.avatarUrl } : {}),
+            updatedAt: serverTimestamp()
+          },
+          { merge: true }
+        );
+        await loadAdminsFromFirestore();
+        setFeedback({
+          type: 'success',
+          message: `Google SSO Administrator ${firestoreAdmin.name} (${firestoreAdmin.email}) saved in Firestore.`
+        });
+        setIsModalOpen(false);
+        return;
+      }
+
       const payload = {
         name: formName.trim(),
-        email: formEmail.trim().toLowerCase(),
-        username: formUsername.trim().toLowerCase().replace(/[^a-z0-9_.-]/g, ''),
+        email: cleanEmail,
+        username: cleanUsername,
         ...(formPassword ? { password: formPassword } : {}),
         role: formRole,
         designation: formDesignation.trim() || ROLE_PRESETS[formRole].label,
@@ -302,9 +387,9 @@ export const AdminAccountsSection: React.FC = () => {
         body: JSON.stringify(payload)
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        setFeedback({ type: 'error', message: data.error || 'Failed to save administrator account.' });
+      const data = await safeParseJsonResponse(res);
+      if (!res.ok || !data) {
+        setFeedback({ type: 'error', message: data?.error || 'Failed to save administrator account.' });
         return;
       }
 
@@ -339,14 +424,16 @@ export const AdminAccountsSection: React.FC = () => {
     }
 
     try {
-      const res = await fetch(`/api/admin/accounts/${encodeURIComponent(admin.id)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setFeedback({ type: 'error', message: data.error || 'Failed to remove administrator.' });
-        return;
+      if (!isFirestoreOnlyMode) {
+        const res = await fetch(`/api/admin/accounts/${encodeURIComponent(admin.id)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        const data = await safeParseJsonResponse(res);
+        if (!res.ok) {
+          setFeedback({ type: 'error', message: data?.error || 'Failed to remove administrator.' });
+          return;
+        }
       }
 
       if (auth.currentUser && !auth.currentUser.isAnonymous) {
@@ -368,6 +455,17 @@ export const AdminAccountsSection: React.FC = () => {
     if (!token) return;
     const newStatus: 'active' | 'suspended' = admin.status === 'active' ? 'suspended' : 'active';
     try {
+      if (isFirestoreOnlyMode) {
+        const updatedAdmin: AdminAccount = { ...admin, status: newStatus };
+        await syncRoleMetadataToFirestore(updatedAdmin);
+        setAdmins(prev => prev.map(a => (a.id === admin.id ? updatedAdmin : a)));
+        setFeedback({
+          type: 'success',
+          message: `${admin.name}'s status was changed to ${newStatus.toUpperCase()}.`
+        });
+        return;
+      }
+
       const res = await fetch(`/api/admin/accounts/${encodeURIComponent(admin.id)}`, {
         method: 'PATCH',
         headers: {
@@ -376,9 +474,9 @@ export const AdminAccountsSection: React.FC = () => {
         },
         body: JSON.stringify({ status: newStatus })
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setFeedback({ type: 'error', message: data.error || 'Failed to update status.' });
+      const data = await safeParseJsonResponse(res);
+      if (!res.ok || !data) {
+        setFeedback({ type: 'error', message: data?.error || 'Failed to update status.' });
         return;
       }
 
@@ -831,38 +929,49 @@ export const AdminAccountsSection: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  <div className="flex justify-between items-center">
+                {isFirestoreOnlyMode ? (
+                  <div className="space-y-1">
                     <label className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
-                      {editingAdmin ? 'Reset Password (Optional)' : 'Password (Min 8 chars) *'}
+                      Authentication Method
                     </label>
-                    <button
-                      type="button"
-                      onClick={() => { setFormPassword(generateRandomPassword()); setShowPassword(true); }}
-                      className="text-[9px] font-bold uppercase tracking-wider text-brand-gold hover:underline flex items-center gap-1"
-                    >
-                      <Sparkles size={10} /> Generate
-                    </button>
+                    <div className="p-3 bg-brand-light border border-gray-200 rounded-sm text-[11px] text-gray-600">
+                      Google Single Sign-On via Firebase Auth (uses Official Email above).
+                    </div>
                   </div>
-                  <div className="relative">
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required={!editingAdmin}
-                      minLength={editingAdmin && !formPassword ? undefined : 8}
-                      value={formPassword}
-                      onChange={e => setFormPassword(e.target.value)}
-                      placeholder={editingAdmin ? 'Leave blank to keep existing password' : 'Enter 8+ character password'}
-                      className="w-full pl-3 pr-10 py-3 bg-brand-light text-xs font-mono border border-gray-200 outline-none focus:ring-1 focus:ring-brand-gold rounded-sm text-brand-navy"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-brand-navy"
-                    >
-                      {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
-                    </button>
+                ) : (
+                  <div className="space-y-1">
+                    <div className="flex justify-between items-center">
+                      <label className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                        {editingAdmin ? 'Reset Password (Optional)' : 'Password (Min 8 chars) *'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => { setFormPassword(generateRandomPassword()); setShowPassword(true); }}
+                        className="text-[9px] font-bold uppercase tracking-wider text-brand-gold hover:underline flex items-center gap-1"
+                      >
+                        <Sparkles size={10} /> Generate
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required={!editingAdmin}
+                        minLength={editingAdmin && !formPassword ? undefined : 8}
+                        value={formPassword}
+                        onChange={e => setFormPassword(e.target.value)}
+                        placeholder={editingAdmin ? 'Leave blank to keep existing password' : 'Enter 8+ character password'}
+                        className="w-full pl-3 pr-10 py-3 bg-brand-light text-xs font-mono border border-gray-200 outline-none focus:ring-1 focus:ring-brand-gold rounded-sm text-brand-navy"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-brand-navy"
+                      >
+                        {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+                      </button>
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

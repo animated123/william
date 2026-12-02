@@ -16,7 +16,11 @@ import {
 import { getTeamSlug, DEFAULT_TEAM_MEMBERS } from '../lib/teamUtils';
 import { REAL_PRACTICE_SCENARIOS } from '../lib/caseScenariosData';
 import { AdminAccountsSection } from '../components/admin/AdminAccountsSection';
-import { useAdminAuth } from '../lib/adminAuth';
+import {
+  useAdminAuth,
+  safeParseJsonResponse,
+  isStaticHostUnavailableResponse
+} from '../lib/adminAuth';
 import { sanitizeImageUrl } from '../lib/security';
 
 // --- Types ---
@@ -223,6 +227,11 @@ export const AdminDashboard = () => {
       return;
     }
 
+    if (token === 'firebase-direct') {
+      setImageUploadError('Uploading image files directly to /images/ requires the Node server (npm start). Paste an image URL or deploy with Node.');
+      return;
+    }
+
     setUploadingImage(true);
     try {
       const dataBase64 = await new Promise<string>((resolve, reject) => {
@@ -245,9 +254,13 @@ export const AdminDashboard = () => {
         })
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        setImageUploadError(data.error || 'Failed to upload image.');
+      const data = await safeParseJsonResponse(res);
+      if (isStaticHostUnavailableResponse(res, data)) {
+        setImageUploadError('Uploading files to /images/ requires the Node server (npm start). Paste an image URL instead.');
+        return;
+      }
+      if (!res.ok || !data) {
+        setImageUploadError(data?.error || 'Failed to upload image.');
         return;
       }
 

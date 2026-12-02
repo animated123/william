@@ -3,7 +3,12 @@ import { auth } from '../lib/firebase';
 import { signInWithPopup, GoogleAuthProvider, signOut } from 'firebase/auth';
 import { useNavigate } from 'react-router-dom';
 import { Shield, Lock, ArrowRight, User, Key, UserPlus, CheckCircle2 } from 'lucide-react';
-import { useAdminAuth } from '../lib/adminAuth';
+import {
+  useAdminAuth,
+  safeParseJsonResponse,
+  isStaticHostUnavailableResponse,
+  authorizeFirebaseAdminFallback
+} from '../lib/adminAuth';
 
 export const AdminLoginPage = () => {
   const [loading, setLoading] = useState(false);
@@ -26,19 +31,6 @@ export const AdminLoginPage = () => {
   const { token, setSession } = useAdminAuth();
   const navigate = useNavigate();
 
-  const safeParseJson = async (res: Response): Promise<Record<string, any> | null> => {
-    const contentType = res.headers.get('content-type') || '';
-    const text = await res.text();
-    if (!contentType.includes('application/json') && text.trim().startsWith('<')) {
-      return null;
-    }
-    try {
-      return text ? JSON.parse(text) : {};
-    } catch {
-      return null;
-    }
-  };
-
   useEffect(() => {
     if (token) {
       navigate('/admin/dashboard', { replace: true });
@@ -48,7 +40,7 @@ export const AdminLoginPage = () => {
     const checkBootstrap = async () => {
       try {
         const res = await fetch('/api/admin/bootstrap-status');
-        const data = await safeParseJson(res);
+        const data = await safeParseJsonResponse(res);
         if (res.ok && data) {
           setNeedsSetup(Boolean(data.needsSetup));
         }
@@ -77,7 +69,22 @@ export const AdminLoginPage = () => {
         body: JSON.stringify({ idToken })
       });
 
-      const data = await safeParseJson(res);
+      const data = await safeParseJsonResponse(res);
+
+      // If deployed on a static-only host (e.g. HTTP 405 Method Not Allowed or HTML 404),
+      // authenticate directly against verified Firebase Auth + Firestore rules.
+      if (isStaticHostUnavailableResponse(res, data)) {
+        const fallbackSession = await authorizeFirebaseAdminFallback(result.user);
+        if (fallbackSession) {
+          setSession(fallbackSession.token, fallbackSession.admin);
+          navigate('/admin/dashboard');
+          return;
+        }
+        await signOut(auth);
+        setError(`Google account (${googleEmail}) is not registered as an authorized firm administrator.`);
+        return;
+      }
+
       if (!data) {
         await signOut(auth);
         setError(`Authentication server returned an unexpected response (HTTP ${res.status}). Ensure the server is running and redeployed.`);
@@ -127,7 +134,12 @@ export const AdminLoginPage = () => {
         })
       });
 
-      const data = await safeParseJson(res);
+      const data = await safeParseJsonResponse(res);
+      if (isStaticHostUnavailableResponse(res, data)) {
+        setError(`This host serves static files only (HTTP ${res.status}) without the Node API server. Please use "Sign in with Google" (ngugimaina4@gmail.com) instead.`);
+        return;
+      }
+
       if (!data) {
         setError(`Authentication API returned non-JSON response (HTTP ${res.status}). Please re-publish/restart the server or use Google Sign-In.`);
         return;
@@ -174,7 +186,7 @@ export const AdminLoginPage = () => {
         })
       });
 
-      const data = await safeParseJson(res);
+      const data = await safeParseJsonResponse(res);
       if (!data) {
         setError(`Setup endpoint returned an unexpected response (HTTP ${res.status}). Please ensure the backend server is running.`);
         return;
