@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { auth } from './firebase';
 import { signOut } from 'firebase/auth';
 
@@ -28,6 +28,11 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [token, setToken] = useState<string | null>(null);
   const [admin, setAdmin] = useState<AdminSessionUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const tokenRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    tokenRef.current = token;
+  }, [token]);
 
   useEffect(() => {
     // Clean up any legacy insecure client-storage tokens if present from older builds
@@ -41,7 +46,7 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
 
     const unsubscribe = auth.onAuthStateChanged(async (firebaseUser) => {
-      if (firebaseUser && !firebaseUser.isAnonymous && !token) {
+      if (firebaseUser && !firebaseUser.isAnonymous && !tokenRef.current) {
         try {
           const idToken = await firebaseUser.getIdToken();
           const res = await fetch('/api/admin/login/google', {
@@ -51,6 +56,7 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           });
           if (res.ok) {
             const data = await res.json();
+            tokenRef.current = data.token;
             setToken(data.token);
             setAdmin(data.admin);
           }
@@ -62,15 +68,17 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     });
 
     return () => unsubscribe();
-  }, [token]);
+  }, []);
 
   const setSession = (newToken: string, newAdmin: AdminSessionUser) => {
+    tokenRef.current = newToken;
     setToken(newToken);
     setAdmin(newAdmin);
     setAuthReady(true);
   };
 
   const clearSession = async () => {
+    tokenRef.current = null;
     setToken(null);
     setAdmin(null);
     try {

@@ -394,7 +394,7 @@ async function createServer() {
 
   const jsonParser = express.json({ limit: '16kb' });
   const publicFormLimiter = createRateLimiter(15 * 60 * 1000, 20);
-  const authLimiter = createRateLimiter(15 * 60 * 1000, 15);
+  const authLimiter = createRateLimiter(15 * 60 * 1000, 30);
 
   // --- Public API Routes ---
 
@@ -454,17 +454,12 @@ async function createServer() {
   app.get('/api/admin/bootstrap-status', (_req, res) => {
     const envPasscodeConfigured = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0);
     const storedAdmins = loadAdminsFromStore();
-    const needsSetup = !envPasscodeConfigured && storedAdmins.length === 0;
+    const needsSetup = storedAdmins.length === 0;
     return res.json({ needsSetup, envPasscodeConfigured });
   });
 
-  // One-time First-Run Admin Setup / Claim route (locks once an admin is claimed or ADMIN_PASSCODE is configured)
+  // One-time First-Run Admin Setup / Claim route (locks permanently once an admin is claimed)
   app.post('/api/admin/bootstrap', authLimiter, jsonParser, (req, res) => {
-    const envPasscode = process.env.ADMIN_PASSCODE?.trim();
-    if (envPasscode) {
-      return res.status(403).json({ error: 'Initial setup is disabled because server passcode secrets are configured.' });
-    }
-
     const storedAdmins = loadAdminsFromStore();
     if (storedAdmins.length > 0) {
       return res.status(403).json({ error: 'Initial administrator account has already been claimed.' });

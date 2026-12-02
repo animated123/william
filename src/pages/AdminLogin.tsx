@@ -90,9 +90,18 @@ export const AdminLoginPage = () => {
 
       setSession(data.token, data.admin);
       navigate('/admin/dashboard');
-    } catch (err) {
+    } catch (err: any) {
       console.error('Google login error:', err);
-      setError('Failed to sign in with Google. Please try again.');
+      const code = typeof err?.code === 'string' ? err.code : '';
+      if (code === 'auth/popup-blocked') {
+        setError('Sign-in popup was blocked by your browser. Please allow popups for this site or use Username & Password below.');
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setError('Google sign-in window was closed before completing.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setError(`Domain "${window.location.hostname}" is not authorized for Google Sign-In in Firebase Console. Use Username & Password below.`);
+      } else {
+        setError(code ? `Google sign-in failed (${code}). Try Username & Password below.` : 'Failed to sign in with Google. Please try again.');
+      }
     } finally {
       setLoading(false);
     }
@@ -286,7 +295,7 @@ export const AdminLoginPage = () => {
                 </button>
                 <button
                   onClick={() => { setLoginMode('username'); setError(null); }}
-                  className="w-full text-brand-blue text-xs uppercase tracking-widest font-bold hover:underline"
+                  className="w-full py-3 border border-brand-navy/20 text-brand-navy hover:border-brand-gold hover:text-brand-gold transition-colors text-xs uppercase tracking-widest font-bold"
                 >
                   Use Username & Password
                 </button>
